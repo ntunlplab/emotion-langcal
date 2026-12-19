@@ -1,0 +1,27 @@
+# Versions used for the paper's runs (Python 3.11).
+torch==2.6.0
+# Gemma 4 and Ministral 3 need a recent Transformers; the runs used 5.7.0.dev0 built from
+# main (Ministral 3 also ran under transformers 5.6.2 + torch 2.11 in a separate env).
+transformers @ git+https://github.com/huggingface/transformers.git
+accelerate>=1.1.0
+tokenizers>=0.22.0,<=0.23.0
+huggingface-hub>=1.5.0,<2.0
+safetensors>=0.4.3
+mistral-common>=1.8.6
+protobuf>=4.25,<6.0
+sentencepiece>=0.2
+
+numpy==1.26.4
+scipy>=1.11
+scikit-learn==1.8.0       # probe results in the paper; >=1.8 fits multinomial by default
+pandas>=2.1
+joblib>=1.3
+
+matplotlib>=3.8
+seaborn>=0.13
+
+pyyaml>=6.0
+tqdm>=4.66
+requests>=2.31            # story generation and the judge (OpenAI-compatible HTTP API)
+datasets>=2.19            # only scripts/c1_brighter/prepare_brighter.py
+sacrebleu>=2.4            # only scripts/decision_models/nllb_prep.py (chrF)

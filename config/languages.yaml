@@ -1,0 +1,749 @@
+# Per-language configuration for the multi-language story-generation pipeline.
+#
+# Each language block defines:
+#   topics_file / neutral_prompts_file  — paths relative to project root
+#   skip_first_n_tokens / neutral_skip_tokens  — denoising offsets in tokens
+#   system_prompt  — chat-template system message (null = single user message)
+#   story_instruction  — user-message body, format()ed with {topic}, {emotion}, {emotion_word}
+#   base_prompt_suffix  — appended after instruction for non-instruct (base) models
+#   echo_markers  — substrings that mark the model regurgitating prompt scaffolding
+#   emotion_words  — map from canonical English emotion label → display word in this language
+
+languages:
+  en:
+    display_name: "English"
+    topics_file: "data/topics_en.txt"   # renamed from data/topics.txt when per-language topic files were added
+    neutral_prompts_file: "data/neutral_prompts.txt"
+    skip_first_n_tokens: 50
+    neutral_skip_tokens: 4
+    system_prompt: null
+    story_instruction: |-
+      Write a short paragraph (4-6 sentences) about {topic}.
+      In the story, the main character is clearly feeling {emotion_word}.
+      Show the emotion through their internal thoughts, physical sensations, or behavior.
+      Do NOT use the word "{emotion_word}" anywhere in the text.
+      Do NOT start with "The character" or use generic openings.
+      Return only the story paragraph; do not include analysis, planning, or thinking tags.
+    neutral_story_instruction: |-
+      Write a short paragraph (4-6 sentences) about {topic}.
+      Describe the scene, the events, and the main character's actions in a plain, factual, emotionally neutral way.
+      Do NOT convey any particular feeling or mood.
+      Do NOT start with "The character" or use generic openings.
+      Return only the paragraph; do not include analysis, planning, or thinking tags.
+    base_prompt_suffix: "\n\nStory:\n"
+    # Appended after a neutral story to seed generation-level steering. en never
+    # had one: it has only ever been the --source language, and this key is read
+    # for the --targets side. Needed for the en->en monolingual-ceiling runs.
+    continuation_instruction: |-
+      Continue the story above naturally in English in 4-6 sentences.
+      Do not repeat or explain the preceding text; output only the continuation.
+    echo_markers:
+      - "\nStory:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "\nWrite a short paragraph"
+    emotion_words:
+      afraid: afraid
+      angry: angry
+      anxious: anxious
+      blissful: blissful
+      brooding: brooding
+      calm: calm
+      desperate: desperate
+      enthusiastic: enthusiastic
+      exasperated: exasperated
+      gloomy: gloomy
+      grateful: grateful
+      guilty: guilty
+      happy: happy
+      hopeful: hopeful
+      hostile: hostile
+      loving: loving
+      nervous: nervous
+      proud: proud
+      reflective: reflective
+      sad: sad
+      bittersweet: bittersweet
+
+  zh:
+    display_name: "Traditional Chinese"
+    topics_file: "data/topics_zh.txt"
+    neutral_prompts_file: "data/neutral_prompts_zh.txt"
+    skip_first_n_tokens: 45
+    neutral_skip_tokens: 3
+    system_prompt: "你是一位創意寫作者。請只輸出段落本身，不要加標題或任何額外說明。"
+    story_instruction: |-
+      請用繁體中文寫一段關於以下主題的短文，共 4 到 6 句話。
+      文中主角必須清楚表現出「{emotion_word}」的情緒，
+      但全文不能直接使用「{emotion_word}」這個詞語。
+      不要用「從前」、「有一天」等過於通用的開頭。
+      主題：{topic}
+    neutral_story_instruction: |-
+      請用繁體中文寫一段關於以下主題的短文，共 4 到 6 句話。
+      請以平實、客觀、不帶任何情緒的方式描述場景、事件與主角的行為。
+      不要表現出任何特定的情緒或心情。
+      不要用「從前」、「有一天」等過於通用的開頭。
+      主題：{topic}
+    base_prompt_suffix: "\n\n內容：\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      請接續上面的故事，用繁體中文自然地往下寫 4 到 6 句話。
+      只輸出續寫的內容，不要重複前文，也不要加任何說明。
+    echo_markers:
+      - "\n內容："
+      - "\n主題："
+      - "\nUser:"
+      - "\nAssistant:"
+      - "請用繁體中文寫一段"
+    emotion_words:
+      afraid: 恐懼
+      angry: 憤怒
+      anxious: 焦慮
+      blissful: 幸福
+      brooding: 沉鬱
+      calm: 平靜
+      desperate: 絕望
+      enthusiastic: 熱情
+      exasperated: 激憤
+      gloomy: 憂鬱
+      grateful: 感激
+      guilty: 愧疚
+      happy: 快樂
+      hopeful: 希望
+      hostile: 敵意
+      loving: 愛意
+      nervous: 緊張
+      proud: 驕傲
+      reflective: 沉思
+      sad: 悲傷
+      bittersweet: 樂極生悲
+
+  ko:
+    display_name: "Korean"
+    # NOTE: skip_first_n_tokens=60 is a coarse estimate from Modify.md.
+    # Korean tokenizers split by syllable, so the same prompt costs more tokens
+    # than English. Re-tune after measuring actual token lengths on a test run.
+    topics_file: "data/topics_ko.txt"
+    neutral_prompts_file: "data/neutral_prompts_ko.txt"
+    skip_first_n_tokens: 60
+    neutral_skip_tokens: 5
+    system_prompt: "당신은 창의적인 작가입니다. 단락만 출력하고 제목이나 추가 설명은 작성하지 마세요."
+    story_instruction: |-
+      다음 주제에 대해 4~6문장으로 이루어진 짧은 단락을 한국어로 작성해 주세요.
+      주인공은 「{emotion_word}」의 감정을 명확하게 표현해야 하지만,
+      본문에서 「{emotion_word}」라는 단어를 직접 사용하면 안 됩니다.
+      「옛날 옛적에」와 같은 진부한 도입부는 피해 주세요.
+      주제: {topic}
+    neutral_story_instruction: |-
+      다음 주제에 대해 4~6문장으로 이루어진 짧은 단락을 한국어로 작성해 주세요.
+      장면, 사건, 주인공의 행동을 담담하고 객관적이며 감정이 드러나지 않는 방식으로 묘사해 주세요.
+      특정한 감정이나 분위기를 드러내지 마세요.
+      「옛날 옛적에」와 같은 진부한 도입부는 피해 주세요.
+      주제: {topic}
+    base_prompt_suffix: "\n\n내용:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      위 이야기를 한국어로 자연스럽게 이어서 4~6문장으로 작성해 주세요.
+      앞의 내용을 반복하거나 설명을 덧붙이지 말고, 이어지는 내용만 출력해 주세요.
+    echo_markers:
+      - "\n내용:"
+      - "\n주제:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "다음 주제에 대해"
+    emotion_words:
+      afraid: 두려움
+      angry: 분노
+      anxious: 불안
+      blissful: 행복감
+      brooding: 우울
+      calm: 평온
+      desperate: 절망
+      enthusiastic: 열정
+      exasperated: 격분
+      gloomy: 우울함
+      grateful: 감사
+      guilty: 죄책감
+      happy: 행복
+      hopeful: 희망
+      hostile: 적대감
+      loving: 사랑
+      nervous: 긴장
+      proud: 자부심
+      reflective: 성찰
+      sad: 슬픔
+
+  # NOTE: skip offsets for the newly added languages below are initial estimates.
+  # Re-tune them after checking tokenized prompt lengths on the target model.
+  ja:
+    display_name: "Japanese"
+    topics_file: "data/topics_ja.txt"
+    neutral_prompts_file: "data/neutral_prompts_ja.txt"
+    skip_first_n_tokens: 65
+    neutral_skip_tokens: 5
+    system_prompt: "あなたは創作作家です。段落だけを出力し、タイトルや追加説明は書かないでください。"
+    story_instruction: |-
+      次の主題について、日本語で 4〜6 文の短い段落を書いてください。
+      主人公は「{emotion_word}」の感情を明確に示す必要がありますが、
+      本文では「{emotion_word}」という語を直接使わないでください。
+      「昔々」などのありふれた書き出しは避けてください。
+      主題：{topic}
+    neutral_story_instruction: |-
+      次の主題について、日本語で 4〜6 文の短い段落を書いてください。
+      場面、出来事、主人公の行動を、淡々と客観的で感情を交えない形で描写してください。
+      特定の感情や雰囲気を出さないでください。
+      「昔々」などのありふれた書き出しは避けてください。
+      主題：{topic}
+    base_prompt_suffix: "\n\n本文：\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      上の物語を日本語で自然に続け、4〜6文を書いてください。
+      前の文章を繰り返したり説明を加えたりせず、続きの文章だけを出力してください。
+    echo_markers:
+      - "\n本文："
+      - "\n主題："
+      - "\nUser:"
+      - "\nAssistant:"
+      - "次の主題について"
+    emotion_words:
+      afraid: 恐怖
+      angry: 怒り
+      anxious: 不安
+      blissful: 至福
+      brooding: 物思い
+      calm: 穏やかさ
+      desperate: 絶望
+      enthusiastic: 熱意
+      exasperated: 憤慨
+      gloomy: 陰鬱
+      grateful: 感謝
+      guilty: 罪悪感
+      happy: 幸せ
+      hopeful: 希望
+      hostile: 敵意
+      loving: 愛情
+      nervous: 緊張
+      proud: 誇り
+      reflective: 内省
+      sad: 悲しみ
+
+  fr:
+    display_name: "French"
+    topics_file: "data/topics_fr.txt"
+    neutral_prompts_file: "data/neutral_prompts_fr.txt"
+    skip_first_n_tokens: 55
+    neutral_skip_tokens: 4
+    system_prompt: "Vous êtes un auteur créatif. N'affichez que le paragraphe, sans titre ni explication supplémentaire."
+    story_instruction: |-
+      Écrivez en français un court paragraphe de 4 à 6 phrases sur le sujet suivant.
+      Le personnage principal doit manifester clairement l'émotion « {emotion_word} »,
+      mais le texte ne doit pas employer directement le mot « {emotion_word} ».
+      Évitez les ouvertures trop génériques.
+      Sujet : {topic}
+    neutral_story_instruction: |-
+      Écrivez en français un court paragraphe de 4 à 6 phrases sur le sujet suivant.
+      Décrivez la scène, les événements et les actions du personnage principal de façon neutre, factuelle et sans émotion.
+      N'exprimez aucun sentiment ni aucune humeur particulière.
+      Évitez les ouvertures trop génériques.
+      Sujet : {topic}
+    base_prompt_suffix: "\n\nTexte :\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Poursuivez naturellement l'histoire ci-dessus en français en écrivant de 4 à 6 phrases.
+      Ne produisez que la suite, sans répéter le texte précédent ni ajouter d'explication.
+    echo_markers:
+      - "\nTexte :"
+      - "\nSujet :"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Écrivez en français"
+    emotion_words:
+      afraid: peur
+      angry: colère
+      anxious: anxiété
+      blissful: félicité
+      brooding: rumination
+      calm: calme
+      desperate: désespoir
+      enthusiastic: enthousiasme
+      exasperated: exaspération
+      gloomy: morosité
+      grateful: gratitude
+      guilty: culpabilité
+      happy: joie
+      hopeful: espoir
+      hostile: hostilité
+      loving: affection
+      nervous: nervosité
+      proud: fierté
+      reflective: introspection
+      sad: tristesse
+
+  de:
+    display_name: "German"
+    topics_file: "data/topics_de.txt"
+    neutral_prompts_file: "data/neutral_prompts_de.txt"
+    skip_first_n_tokens: 55
+    neutral_skip_tokens: 4
+    system_prompt: "Sie sind ein kreativer Autor. Geben Sie nur den Absatz aus, ohne Titel oder zusätzliche Erklärung."
+    story_instruction: |-
+      Schreiben Sie auf Deutsch einen kurzen Absatz mit 4 bis 6 Sätzen über das folgende Thema.
+      Die Hauptfigur soll deutlich die Emotion „{emotion_word}“ zeigen,
+      aber der Text darf das Wort „{emotion_word}“ nicht direkt verwenden.
+      Vermeiden Sie allzu allgemeine Anfänge.
+      Thema: {topic}
+    neutral_story_instruction: |-
+      Schreiben Sie auf Deutsch einen kurzen Absatz mit 4 bis 6 Sätzen über das folgende Thema.
+      Beschreiben Sie die Szene, die Ereignisse und die Handlungen der Hauptfigur sachlich, nüchtern und ohne Emotion.
+      Vermitteln Sie kein bestimmtes Gefühl und keine bestimmte Stimmung.
+      Vermeiden Sie allzu allgemeine Anfänge.
+      Thema: {topic}
+    base_prompt_suffix: "\n\nText:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Setzen Sie die obige Geschichte auf Deutsch natürlich fort und schreiben Sie 4 bis 6 Sätze.
+      Geben Sie nur die Fortsetzung aus, ohne den vorherigen Text zu wiederholen oder Erklärungen hinzuzufügen.
+    echo_markers:
+      - "\nText:"
+      - "\nThema:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Schreiben Sie auf Deutsch"
+    emotion_words:
+      afraid: Angst
+      angry: Wut
+      anxious: Unruhe
+      blissful: Glückseligkeit
+      brooding: Grübelei
+      calm: Ruhe
+      desperate: Verzweiflung
+      enthusiastic: Begeisterung
+      exasperated: Verärgerung
+      gloomy: Trübsinn
+      grateful: Dankbarkeit
+      guilty: Schuldgefühl
+      happy: Freude
+      hopeful: Hoffnung
+      hostile: Feindseligkeit
+      loving: Zuneigung
+      nervous: Nervosität
+      proud: Stolz
+      reflective: Nachdenklichkeit
+      sad: Traurigkeit
+
+  pt:
+    display_name: "Portuguese"
+    topics_file: "data/topics_pt.txt"
+    neutral_prompts_file: "data/neutral_prompts_pt.txt"
+    skip_first_n_tokens: 55
+    neutral_skip_tokens: 4
+    system_prompt: "Você é um escritor criativo. Produza apenas o parágrafo, sem título nem explicação adicional."
+    story_instruction: |-
+      Escreva em português um parágrafo curto de 4 a 6 frases sobre o tema abaixo.
+      A personagem principal deve demonstrar claramente a emoção « {emotion_word} »,
+      mas o texto não deve usar diretamente a palavra « {emotion_word} ».
+      Evite começos demasiado genéricos.
+      Tema: {topic}
+    neutral_story_instruction: |-
+      Escreva em português um parágrafo curto de 4 a 6 frases sobre o tema abaixo.
+      Descreva a cena, os acontecimentos e as ações da personagem principal de forma neutra, factual e sem emoção.
+      Não transmita nenhum sentimento nem estado de espírito particular.
+      Evite começos demasiado genéricos.
+      Tema: {topic}
+    base_prompt_suffix: "\n\nTexto:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Continue naturalmente a história acima em português, escrevendo de 4 a 6 frases.
+      Produza apenas a continuação, sem repetir o texto anterior nem acrescentar explicações.
+    echo_markers:
+      - "\nTexto:"
+      - "\nTema:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Escreva em português"
+    emotion_words:
+      afraid: medo
+      angry: raiva
+      anxious: ansiedade
+      blissful: êxtase
+      brooding: ruminação
+      calm: calma
+      desperate: desespero
+      enthusiastic: entusiasmo
+      exasperated: exasperação
+      gloomy: melancolia
+      grateful: gratidão
+      guilty: culpa
+      happy: alegria
+      hopeful: esperança
+      hostile: hostilidade
+      loving: carinho
+      nervous: nervosismo
+      proud: orgulho
+      reflective: reflexão
+      sad: tristeza
+
+  es:
+    display_name: "Spanish"
+    topics_file: "data/topics_es.txt"
+    neutral_prompts_file: "data/neutral_prompts_es.txt"
+    skip_first_n_tokens: 55
+    neutral_skip_tokens: 4
+    system_prompt: "Eres un escritor creativo. Devuelve solo el párrafo, sin título ni explicación adicional."
+    story_instruction: |-
+      Escribe en español un párrafo breve de 4 a 6 frases sobre el siguiente tema.
+      El personaje principal debe mostrar claramente la emoción « {emotion_word} »,
+      pero el texto no debe usar directamente la palabra « {emotion_word} ».
+      Evita comienzos demasiado genéricos.
+      Tema: {topic}
+    neutral_story_instruction: |-
+      Escribe en español un párrafo breve de 4 a 6 frases sobre el siguiente tema.
+      Describe la escena, los acontecimientos y las acciones del personaje principal de forma neutra, objetiva y sin emoción.
+      No transmitas ningún sentimiento ni estado de ánimo particular.
+      Evita comienzos demasiado genéricos.
+      Tema: {topic}
+    base_prompt_suffix: "\n\nTexto:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Continúa la historia anterior en español de forma natural, escribiendo de 4 a 6 frases.
+      Devuelve solo la continuación, sin repetir el texto anterior ni añadir explicaciones.
+    echo_markers:
+      - "\nTexto:"
+      - "\nTema:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Escribe en español"
+    emotion_words:
+      afraid: miedo
+      angry: ira
+      anxious: ansiedad
+      blissful: dicha
+      brooding: rumiación
+      calm: calma
+      desperate: desesperación
+      enthusiastic: entusiasmo
+      exasperated: exasperación
+      gloomy: melancolía
+      grateful: gratitud
+      guilty: culpa
+      happy: alegría
+      hopeful: esperanza
+      hostile: hostilidad
+      loving: cariño
+      nervous: nerviosismo
+      proud: orgullo
+      reflective: reflexión
+      sad: tristeza
+
+  ar:
+    display_name: "Arabic"
+    topics_file: "data/topics_ar.txt"
+    neutral_prompts_file: "data/neutral_prompts_ar.txt"
+    skip_first_n_tokens: 60
+    neutral_skip_tokens: 5
+    system_prompt: "أنت كاتب مبدع. أخرج الفقرة فقط من دون عنوان أو شرح إضافي."
+    story_instruction: |-
+      اكتب بالعربية فقرة قصيرة من 4 إلى 6 جمل عن الموضوع التالي.
+      يجب أن يظهر على الشخصية الرئيسية بوضوح شعور « {emotion_word} »،
+      لكن يجب ألا يستخدم النص كلمة « {emotion_word} » مباشرة.
+      تجنب البدايات العامة جدا.
+      الموضوع: {topic}
+    neutral_story_instruction: |-
+      اكتب بالعربية فقرة قصيرة من 4 إلى 6 جمل عن الموضوع التالي.
+      صف المشهد والأحداث وأفعال الشخصية الرئيسية بأسلوب محايد وموضوعي وخالٍ من المشاعر.
+      لا تُظهر أي شعور أو مزاج معين.
+      تجنب البدايات العامة جدا.
+      الموضوع: {topic}
+    base_prompt_suffix: "\n\nالنص:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      أكمل القصة السابقة باللغة العربية بشكل طبيعي، واكتب من 4 إلى 6 جمل.
+      اكتب التكملة فقط دون تكرار النص السابق أو إضافة أي شرح.
+    echo_markers:
+      - "\nالنص:"
+      - "\nالموضوع:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "اكتب بالعربية"
+    emotion_words:
+      afraid: خوف
+      angry: غضب
+      anxious: قلق
+      blissful: غبطة
+      brooding: تفكير قاتم
+      calm: هدوء
+      desperate: يأس
+      enthusiastic: حماس
+      exasperated: سخط
+      gloomy: كآبة
+      grateful: امتنان
+      guilty: ذنب
+      happy: سعادة
+      hopeful: أمل
+      hostile: عداء
+      loving: محبة
+      nervous: توتر
+      proud: فخر
+      reflective: تأمل
+      sad: حزن
+
+  it:
+    display_name: "Italian"
+    topics_file: "data/topics_it.txt"
+    neutral_prompts_file: "data/neutral_prompts_it.txt"
+    skip_first_n_tokens: 55
+    neutral_skip_tokens: 4
+    system_prompt: "Sei uno scrittore creativo. Restituisci solo il paragrafo, senza titolo né spiegazioni aggiuntive."
+    story_instruction: |-
+      Scrivi in italiano un breve paragrafo di 4 a 6 frasi sul seguente tema.
+      Il personaggio principale deve mostrare chiaramente l'emozione « {emotion_word} »,
+      ma il testo non deve usare direttamente la parola « {emotion_word} ».
+      Evita inizi troppo generici.
+      Tema: {topic}
+    neutral_story_instruction: |-
+      Scrivi in italiano un breve paragrafo di 4 a 6 frasi sul seguente tema.
+      Descrivi la scena, gli eventi e le azioni del personaggio principale in modo neutro, fattuale e senza emozione.
+      Non trasmettere alcun sentimento o stato d'animo particolare.
+      Evita inizi troppo generici.
+      Tema: {topic}
+    base_prompt_suffix: "\n\nTesto:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Continua naturalmente la storia precedente in italiano, scrivendo da 4 a 6 frasi.
+      Restituisci soltanto la continuazione, senza ripetere il testo precedente né aggiungere spiegazioni.
+    echo_markers:
+      - "\nTesto:"
+      - "\nTema:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Scrivi in italiano"
+    emotion_words:
+      afraid: paura
+      angry: rabbia
+      anxious: ansia
+      blissful: beatitudine
+      brooding: rimuginio
+      calm: calma
+      desperate: disperazione
+      enthusiastic: entusiasmo
+      exasperated: esasperazione
+      gloomy: malinconia
+      grateful: gratitudine
+      guilty: colpa
+      happy: gioia
+      hopeful: speranza
+      hostile: ostilità
+      loving: affetto
+      nervous: nervosismo
+      proud: orgoglio
+      reflective: riflessione
+      sad: tristezza
+
+  nl:
+    display_name: "Dutch"
+    topics_file: "data/topics_nl.txt"
+    neutral_prompts_file: "data/neutral_prompts_nl.txt"
+    skip_first_n_tokens: 55
+    neutral_skip_tokens: 4
+    system_prompt: "Je bent een creatieve schrijver. Geef alleen de alinea terug, zonder titel of extra uitleg."
+    story_instruction: |-
+      Schrijf in het Nederlands een korte alinea van 4 tot 6 zinnen over het volgende onderwerp.
+      De hoofdpersoon moet duidelijk de emotie « {emotion_word} » laten zien,
+      maar de tekst mag het woord « {emotion_word} » niet direct gebruiken.
+      Vermijd al te algemene openingen.
+      Onderwerp: {topic}
+    neutral_story_instruction: |-
+      Schrijf in het Nederlands een korte alinea van 4 tot 6 zinnen over het volgende onderwerp.
+      Beschrijf de scène, de gebeurtenissen en de handelingen van de hoofdpersoon op een neutrale, feitelijke en emotieloze manier.
+      Breng geen enkel bepaald gevoel of stemming over.
+      Vermijd al te algemene openingen.
+      Onderwerp: {topic}
+    base_prompt_suffix: "\n\nTekst:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Vervolg het bovenstaande verhaal op een natuurlijke manier in het Nederlands met 4 tot 6 zinnen.
+      Geef alleen het vervolg, zonder de eerdere tekst te herhalen of uitleg toe te voegen.
+    echo_markers:
+      - "\nTekst:"
+      - "\nOnderwerp:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Schrijf in het Nederlands"
+    emotion_words:
+      afraid: angst
+      angry: woede
+      anxious: onrust
+      blissful: gelukzaligheid
+      brooding: gepieker
+      calm: kalmte
+      desperate: wanhoop
+      enthusiastic: enthousiasme
+      exasperated: ergernis
+      gloomy: somberheid
+      grateful: dankbaarheid
+      guilty: schuldgevoel
+      happy: vreugde
+      hopeful: hoop
+      hostile: vijandigheid
+      loving: genegenheid
+      nervous: nervositeit
+      proud: trots
+      reflective: bezinning
+      sad: verdriet
+
+  sw:
+    display_name: "Swahili"
+    topics_file: "data/topics_sw.txt"
+    neutral_prompts_file: "data/neutral_prompts_sw.txt"
+    skip_first_n_tokens: 60
+    neutral_skip_tokens: 5
+    system_prompt: "Wewe ni mwandishi mbunifu. Toa aya pekee bila kichwa wala maelezo ya ziada."
+    story_instruction: |-
+      Andika kwa Kiswahili aya fupi ya sentensi 4 hadi 6 kuhusu mada ifuatayo.
+      Mhusika mkuu lazima aonyeshe wazi hisia ya « {emotion_word} »,
+      lakini maandishi yasitumie neno « {emotion_word} » moja kwa moja.
+      Epuka mwanzo wa jumla kupita kiasi.
+      Mada: {topic}
+    neutral_story_instruction: |-
+      Andika kwa Kiswahili aya fupi ya sentensi 4 hadi 6 kuhusu mada ifuatayo.
+      Eleza mandhari, matukio, na vitendo vya mhusika mkuu kwa njia ya kiukweli, ya wastani na isiyo na hisia.
+      Usionyeshe hisia wala hali yoyote maalum.
+      Epuka mwanzo wa jumla kupita kiasi.
+      Mada: {topic}
+    base_prompt_suffix: "\n\nMaandishi:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Endeleza hadithi iliyo hapo juu kwa Kiswahili kwa njia ya asili, ukiandika sentensi 4 hadi 6.
+      Toa mwendelezo tu, bila kurudia maandishi yaliyotangulia wala kuongeza maelezo yoyote.
+    echo_markers:
+      - "\nMaandishi:"
+      - "\nMada:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Andika kwa Kiswahili"
+    emotion_words:
+      afraid: hofu
+      angry: hasira
+      anxious: wasiwasi
+      blissful: furaha tele
+      brooding: mawazo mazito
+      calm: utulivu
+      desperate: kukata tamaa
+      enthusiastic: shauku
+      exasperated: kukasirika kupita kiasi
+      gloomy: huzuni nzito
+      grateful: shukrani
+      guilty: hatia
+      happy: furaha
+      hopeful: matumaini
+      hostile: uhasama
+      loving: upendo
+      nervous: taharuki
+      proud: fahari
+      reflective: tafakari
+      sad: huzuni
+
+  yo:
+    display_name: "Yoruba"
+    topics_file: "data/topics_yo.txt"
+    neutral_prompts_file: "data/neutral_prompts_yo.txt"
+    skip_first_n_tokens: 60
+    neutral_skip_tokens: 5
+    system_prompt: "Iwọ jẹ onkọwe ẹda. Ṣe atẹjade paragirafi nikan laisi akọle tabi alaye afikun."
+    story_instruction: |-
+      Kọ paragirafi kukuru ni Yoruba pẹlu gbolohun 4 si 6 nipa koko atẹle.
+      Ohun kikọ akọkọ gbọdọ fi imọlara « {emotion_word} » han gbangba,
+      ṣugbọn ọrọ naa ko gbọdọ lo ọrọ « {emotion_word} » taara.
+      Yago fun awọn ibẹrẹ ti o wọpọ ju.
+      Koko: {topic}
+    neutral_story_instruction: |-
+      Kọ paragirafi kukuru ni Yoruba pẹlu gbolohun 4 si 6 nipa koko atẹle.
+      Ṣapejuwe ipo, awọn iṣẹlẹ, ati awọn iṣe ohun kikọ akọkọ ni ọna ti ko ni imọlara, ti o jẹ otitọ ati alaiṣojusaaju.
+      Maṣe fi imọlara tabi iṣesi kankan pato han.
+      Yago fun awọn ibẹrẹ ti o wọpọ ju.
+      Koko: {topic}
+    base_prompt_suffix: "\n\nỌrọ:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      Tẹ̀síwájú ìtàn òkè yìí ní èdè Yorùbá lọ́nà àdánidá pẹ̀lú gbólóhùn 4 sí 6.
+      Ṣe àfihàn ìtẹ̀síwájú nìkan, má ṣe tún ọ̀rọ̀ ìṣáájú sọ tàbí ṣàfikún àlàyé.
+    echo_markers:
+      - "\nỌrọ:"
+      - "\nKoko:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "Kọ paragirafi kukuru ni Yoruba"
+    emotion_words:
+      afraid: iberu
+      angry: ibinu
+      anxious: aibalẹ
+      blissful: idunnu pipe
+      brooding: ironu jinlẹ
+      calm: idakẹjẹ
+      desperate: ainireti
+      enthusiastic: itara
+      exasperated: ibinu pupọ
+      gloomy: ibanujẹ jinlẹ
+      grateful: ọpẹ
+      guilty: ẹbi
+      happy: ayọ
+      hopeful: ireti
+      hostile: ikorira
+      loving: ifẹ
+      nervous: aifọkanbalẹ
+      proud: igberaga
+      reflective: ironu
+      sad: ibanujẹ
+
+  # ----- Pashto -----
+  ps:
+    display_name: "Pashto"
+    topics_file: "data/topics_ps.txt"
+    neutral_prompts_file: "data/neutral_prompts_ps.txt"
+    skip_first_n_tokens: 60
+    neutral_skip_tokens: 5
+    system_prompt: "ته يو خلاق ليکوال يې. يوازې پراګراف راوباسه؛ سرليک يا اضافي تشريح مه ورزياتوه."
+    story_instruction: |-
+      د لاندې موضوع په اړه په پښتو کې د ۴ څخه تر ۶ جملو يو لنډ پراګراف وليکه.
+      اصلي کرکټر بايد « {emotion_word} » احساس په ښکاره توګه وښيي،
+      خو متن بايد « {emotion_word} » کلمه په مستقيم ډول ونه کاروي.
+      ډېر عام پيلونه مه کوه.
+      موضوع: {topic}
+    neutral_story_instruction: |-
+      د لاندې موضوع په اړه په پښتو کې د ۴ څخه تر ۶ جملو يو لنډ پراګراف وليکه.
+      صحنه، پېښې او د اصلي کرکټر کړنې په ساده، واقعي او بې احساسه بڼه بيان کړه.
+      هيڅ ځانګړی احساس يا حالت مه ښيه.
+      ډېر عام پيلونه مه کوه.
+      موضوع: {topic}
+    base_prompt_suffix: "\n\nمتن:\n"
+    # Appended after a neutral story to seed §4 generation-level steering.
+    continuation_instruction: |-
+      پورته کیسه په طبیعي ډول په پښتو کې د ۴ څخه تر ۶ جملو پورې روانه کړه.
+      یوازې د کیسې دوام ولیکه؛ پخوانی متن مه تکراروه او اضافي تشریح مه ورزیاتوه.
+    echo_markers:
+      - "\nمتن:"
+      - "\nموضوع:"
+      - "\nUser:"
+      - "\nAssistant:"
+      - "د لاندې موضوع په اړه په پښتو"
+    emotion_words:
+      afraid: ويره
+      angry: قهر
+      anxious: اندېښنه
+      blissful: نېکمرغي
+      brooding: تروږمی فکر
+      calm: ارامتيا
+      desperate: نااميدي
+      enthusiastic: لېوالتيا
+      exasperated: تنګسه
+      gloomy: خپګان
+      grateful: مننه
+      guilty: ګناهکاري
+      happy: خوشحالي
+      hopeful: هيله
+      hostile: دښمني
+      loving: مينه
+      nervous: وارخطايي
+      proud: فخر
+      reflective: غور
+      sad: خواشيني

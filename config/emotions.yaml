@@ -1,0 +1,76 @@
+core_20:   # matches Jeong (2026) for direct comparison
+  - afraid
+  - angry
+  - anxious
+  - blissful
+  - brooding
+  - calm
+  - desperate
+  - enthusiastic
+  - exasperated
+  - gloomy
+  - grateful
+  - guilty
+  - happy
+  - hopeful
+  - hostile
+  - loving
+  - nervous
+  - proud
+  - reflective
+  - sad
+
+extended_40:   # additional emotions toward Anthropic's 171
+  - amused
+  - ashamed
+  - bored
+  - confused
+  - content
+  - curious
+  - disappointed
+  - disgusted
+  - embarrassed
+  - excited
+  - fearful
+  - frustrated
+  - grief
+  - hysterical
+  - inspired
+  - jealous
+  - lonely
+  - melancholy
+  - nostalgic
+  - outraged
+  - panicked
+  - peaceful
+  - playful
+  - regretful
+  - relieved
+  - resentful
+  - resigned
+  - romantic
+  - satisfied
+  - shocked
+  - spiteful
+  - surprised
+  - tender
+  - terrified
+  - trusting
+  - unsettled
+  - worried
+  - awe
+  - indifferent
+  - sympathetic
+  - bittersweet
+
+# Hypothesised component pairs for the compound-emotion linearity experiment
+# (scripts/12_compound_linearity.py). Each compound is hypothesised to lie in
+# the 2D subspace spanned by two core_20 emotion vectors. The script also
+# sweeps all C(20,2)=190 core_20 pairs as a data-driven cross-check.
+compound_pairs:
+  nostalgic:    [happy, sad]
+  bittersweet:  [happy, sad]
+  melancholy:   [sad, reflective]
+  awe:          [afraid, grateful]
+  sympathetic:  [sad, loving]
+  disappointed: [sad, exasperated]

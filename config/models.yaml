@@ -1,0 +1,142 @@
+# Reader models used in the paper (Table 11).
+#
+# `instruct` is a Hugging Face model ID; a local checkpoint directory works too.
+# The model tag used in every artifact path is the last path component of this
+# value (e.g. "Ministral-3-14B-Instruct-2512-BF16"), so keep that basename if you
+# point to a local copy.
+#
+# target_layer_fraction is the fraction used for the target layer of the
+# geometry analyses: target_layer = int(n_layers * target_layer_fraction).
+model_families:
+  qwen:
+    small:
+      instruct: Qwen/Qwen2.5-3B-Instruct
+      n_layers: 36
+      hidden_dim: 2048
+      target_layer_fraction: 0.55    # layer 19
+      dtype: bfloat16
+
+    medium:
+      instruct: Qwen/Qwen2.5-7B-Instruct
+      n_layers: 28
+      hidden_dim: 3584
+      target_layer_fraction: 0.67
+      dtype: bfloat16                # steering runs pass --model_dtype float16
+
+  # Qwen3 runs in float16 (Turing GPUs have no bf16 tensor cores).
+  # enable_thinking: false keeps the chat template from opening a <think> block
+  # during steering generation.
+  qwen3:
+    "0.6b":
+      instruct: Qwen/Qwen3-0.6B
+      n_layers: 28
+      hidden_dim: 1024
+      target_layer_fraction: 0.667
+      dtype: float16
+      chat_template_kwargs:
+        enable_thinking: false
+
+    "1.7b":
+      instruct: Qwen/Qwen3-1.7B
+      n_layers: 28
+      hidden_dim: 2048
+      target_layer_fraction: 0.667
+      dtype: float16
+      chat_template_kwargs:
+        enable_thinking: false
+
+    "4b":
+      instruct: Qwen/Qwen3-4B
+      n_layers: 36
+      hidden_dim: 2560
+      target_layer_fraction: 0.667
+      dtype: float16
+      chat_template_kwargs:
+        enable_thinking: false
+
+    "8b":
+      instruct: Qwen/Qwen3-8B
+      n_layers: 36
+      hidden_dim: 4096
+      target_layer_fraction: 0.667
+      dtype: float16
+      chat_template_kwargs:
+        enable_thinking: false
+
+  ministral:
+    medium:
+      instruct: mistralai/Ministral-3-8B-Instruct-2512-BF16
+      n_layers: 34
+      hidden_dim: 4096
+      target_layer_fraction: 0.667   # layer 22
+      dtype: bfloat16
+
+    large:
+      instruct: mistralai/Ministral-3-14B-Instruct-2512-BF16
+      n_layers: 40
+      hidden_dim: 5120
+      target_layer_fraction: 0.667   # layer 26; steering passes --target_layer 27 explicitly
+      dtype: bfloat16
+
+  gemma:
+    e2b:
+      instruct: google/gemma-4-E2B-it
+      n_layers: 35
+      hidden_dim: 1536
+      target_layer_fraction: 0.667   # layer 23
+      dtype: bfloat16
+      trust_remote_code: true
+      chat_template_kwargs:
+        enable_thinking: false
+      generation:
+        max_new_tokens: 1024
+
+    e4b:
+      instruct: google/gemma-4-E4B-it
+      n_layers: 42
+      hidden_dim: 2560
+      target_layer_fraction: 0.667   # layer 28
+      dtype: bfloat16
+      trust_remote_code: true
+      chat_template_kwargs:
+        enable_thinking: false
+      generation:
+        max_new_tokens: 1024
+
+generation:
+  stories_per_topic: 5        # replicates per (language, topic, condition)
+  n_topics: 100
+  max_new_tokens: null        # null = no artificial story cap; stop at EOS/model context
+  temperature: 0.8
+  top_p: 0.9
+  batch_size: 8
+  skip_first_n_tokens: 50     # English default; per-language values are in languages.yaml
+
+api:
+  # OpenAI-compatible endpoint (NVIDIA NIM). Auth: NVAPI_KEY environment variable.
+  # `model` is the steering judge and the second stimulus generator (gpt-oss-120b).
+  # The primary stimuli were generated with
+  #   scripts/01_generate_stories.py --api_model google/gemma-4-31b-it
+  base_url: https://integrate.api.nvidia.com/v1
+  model: openai/gpt-oss-120b
+  concurrency: 24
+  max_tokens: 2048            # reasoning tokens count toward this budget
+  judge_max_tokens: 4096
+  judge_concurrency: 2
+  judge_max_retries: 12
+  timeout_seconds: 120
+  max_retries: 5
+  retry_backoff_seconds: 2.0
+  min_request_interval_seconds: 2.5
+
+extraction:
+  batch_size: 4
+  max_seq_length: 512
+
+denoising:
+  variance_threshold: 0.50    # only used by scripts/03_compute_vectors.py (not by the paper's vectors)
+
+steering:
+  strength: 0.3
+  layers_around_target: 1
+  max_new_tokens: 120         # the steering runners override this to 256
