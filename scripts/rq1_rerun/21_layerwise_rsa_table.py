@@ -3,6 +3,10 @@
 the target layer, at the layer where it peaks, and over all layers at relative depth >= 0.3,
 for the ten reader models. Replaces the former Figure rq1-layerwise-rsa.
 
+The target column uses each language's own target layer, as stored in its vector file and
+as every other RQ1 analysis does. Only Qwen-2.5 7B has more than one (layer 23 in en, zh,
+ko and 18 elsewhere), and its target depth is printed as both values.
+
 RSA follows scripts/rq1_rerun/20_rq1_figures.py (Spearman over the 190 cosine distances of
 the 20 unit emotion vectors, per layer from vectors_by_layer).
 
@@ -36,11 +40,13 @@ def main():
         emos = sorted(pks["en"]["vectors"])
         nl = len(pks["en"]["vectors_by_layer"][emos[0]])
         depth = np.arange(nl) / (nl - 1)
-        T = int(pks["en"]["metadata"]["target_layer"])
+        T = {l: int(pks[l]["metadata"]["target_layer"]) for l in F.LANGS}
+        t_rsa = np.median(F.rsa_matrix({l: F.unit_at(pks[l], emos, T[l]) for l in F.LANGS})[tri])
+        t_depth = "/".join(f"{depth[x]:.2f}".lstrip("0") for x in sorted(set(T.values())))
         med = np.array([np.median(F.rsa_matrix({l: F.unit_at(pks[l], emos, L) for l in F.LANGS})[tri])
                         for L in range(nl)])
         b = int(np.argmax(med))
-        rows.append(dict(model=PAPER_NAME[name], target_depth=depth[T], target_rsa=med[T], best_depth=depth[b],
+        rows.append(dict(model=PAPER_NAME[name], target_depth=t_depth, target_rsa=t_rsa, best_depth=depth[b],
                          best_rsa=med[b], deep_median=np.median(med[depth >= 0.3])))
         print(rows[-1], flush=True)
     df = pd.DataFrame(rows).set_index("model").loc[ORDER]
@@ -48,7 +54,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "layerwise_rsa_table.csv", float_format="%.4f")
     f = lambda x: f"{x:.2f}".lstrip("0")
-    tex = [f"{m} & {f(r.target_depth)} & {f(r.target_rsa)} & {f(r.best_depth)} & {f(r.best_rsa)} & {f(r.deep_median)} \\\\"
+    tex = [f"{m} & {r.target_depth} & {f(r.target_rsa)} & {f(r.best_depth)} & {f(r.best_rsa)} & {f(r.deep_median)} \\\\"
            for m, r in df.iterrows()]
     (out / "layerwise_rsa_table.tex").write_text("\n".join(tex) + "\n")
     print("\n".join(tex))
