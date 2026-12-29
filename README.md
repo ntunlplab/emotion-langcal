@@ -2,7 +2,7 @@
 
 **Exploring Shared Emotion Geometry and Cross-Lingual Control through Language Calibration**
 
-[![arXiv](https://img.shields.io/badge/arXiv-coming_soon-red)](#citation)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.43431-b31b1b)](https://arxiv.org/abs/2612.43431)
 [![Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Dataset-ntunlplab%2Femotion--langcal-yellow)](https://huggingface.co/datasets/ntunlplab/emotion-langcal)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
@@ -363,10 +363,13 @@ summary only, `analysis/robustness/human_eval_summary.md` in the dataset.
 
 ```bibtex
 @misc{liao2026emotionlangcal,
-  title  = {Exploring Shared Emotion Geometry and Cross-Lingual Control through Language Calibration},
-  author = {Liao, Yu-Ling and Wei, Sheng-Lun and Huang, Hen-Hsen and Chen, Hsin-Hsi},
-  year   = {2026},
-  note   = {arXiv preprint, identifier to be added}
+  title         = {Exploring Shared Emotion Geometry and Cross-Lingual Control through Language Calibration},
+  author        = {Liao, Yu-Ling and Wei, Sheng-Lun and Huang, Hen-Hsen and Chen, Hsin-Hsi},
+  year          = {2026},
+  eprint        = {2612.43431},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CL},
+  url           = {https://arxiv.org/abs/2612.43431}
 }
 ```
 
