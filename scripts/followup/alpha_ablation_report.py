@@ -9,7 +9,8 @@ dominant emotion is the injected one (an unparsed verdict is a miss); the baseli
 P(judge says e) averaged over the four emotions; every quantity is averaged within a
 language first, then over the 12 languages. Intervals are 95% percentile intervals from
 a bootstrap over prompts within each language (the four emotions of one prompt are
-resampled together), as in Appendix G.
+resampled together), as in Appendix H.5. Paper Table 3 (Section 5.3,
+Appendix I.2).
 
 Also reports two checks: the copied alpha = 0 baseline rows re-judged in bundle 3 against
 their original verdicts, and the float16 alpha = 0.1 anchors (zh, fr) against the bf16 runs.
@@ -146,7 +147,8 @@ def main():
     (OUT / "report.txt").write_text(rep + "\n")
     print(rep)
 
-    # paper figure (Appendix H): drawn at the printed text width, fonts in page points
+    # dose-response figure (not printed in the paper; Table 3 carries the numbers): drawn at
+    # the printed text width, fonts in page points
     plt.rcParams.update({"font.family": "DejaVu Sans", "pdf.fonttype": 42})
     col = {"Raw": "#9a9ea3", "LangCal": "#2b6a9e"}
     name = {"Raw": "Raw", "LangCal": "L\u1d00\u0274\u0262C\u1d00\u029f"}

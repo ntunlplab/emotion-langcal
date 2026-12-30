@@ -14,10 +14,13 @@ does not share this filesystem). This writes a self-contained directory + tar.gz
       calibration/<run_id>.jsonl     NIM-judged rows with reference verdicts (bundle 1 only)
       manifest.json        run_id -> run directory here, row counts
 
-A run is included when its generation is complete and its judged.jsonl is missing or
-shorter than its generations. Runs already packed are recorded in
-outputs/_judge_bundles/sent.json and skipped next time, so packing again after more
-generations finish yields only the new runs. Bring results back with
+A run is included when its generation is complete and its judged.jsonl is missing, or
+lacks a verdict (j_emotion) for some generation: rows whose earlier verdict failed count
+as unjudged. Generations come from generations.scored.jsonl or, when that is absent,
+generations.jsonl (the released dataset ships only the latter). Runs already packed are
+recorded in outputs/_judge_bundles/sent.json and skipped next time, so packing again after
+more generations finish yields only the new runs (--resend packs them again, e.g. to retry
+verdicts that failed in an earlier bundle; a packed run is always judged in full). Bring results back with
 scripts/import_judge_bundle.py.
 
     python scripts/pack_judge_bundle.py --dry_run
@@ -25,8 +28,11 @@ scripts/import_judge_bundle.py.
     # runs outside the steering tables (e.g. the alpha ablation), selected by glob
     python scripts/pack_judge_bundle.py --run_glob "Ministral-3-14B-Instruct-2512-BF16/steering_generation_*_alphaabl_*"
 
-With --run_glob a run counts as complete once its generations.scored.jsonl exists (07
-writes it only after generation and re-scoring finish), whatever its row count.
+With --run_glob a run counts as complete once its generations file exists (07 writes
+generations.scored.jsonl only after generation and re-scoring finish), whatever its row
+count. Use --run_glob for every run outside the four-arm steering tables: the alpha
+ablation (*_alphaabl_*, *_a010fp16_*), the 20-emotion experiment (*_spec_*) and its judge
+ceiling (spec_goldstories_*).
 """
 from __future__ import annotations
 
@@ -44,7 +50,8 @@ from datetime import datetime
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-from rejudge_steering import generation_complete, read_jsonl, table_runs, unique_records  # noqa: E402
+from rejudge_steering import (generation_complete, read_jsonl, records_path, table_runs,  # noqa: E402
+                              unique_records)
 from src.steering_causal import _gen_key  # noqa: E402
 
 BUNDLES = os.path.join(ROOT, "outputs", "_judge_bundles")
@@ -59,17 +66,21 @@ def run_id(d):
 
 
 def needs_judge(d):
+    """(some generation lacks a verdict, n generations, n generations with a verdict).
+    A judged row whose verdict failed (j_emotion null) does not count as judged."""
     jp = os.path.join(d, "judged.jsonl")
-    n_gen = len(unique_records(os.path.join(d, "generations.scored.jsonl")))
-    n_j = len(read_jsonl(jp)) if os.path.exists(jp) else 0
-    return n_j < n_gen, n_gen, n_j
+    gens = {_gen_key(r) for r in unique_records(d)}
+    ok = ({_gen_key(r) for r in read_jsonl(jp) if r.get("j_emotion") is not None}
+          if os.path.exists(jp) else set())
+    n_j = len(gens & ok)
+    return n_j < len(gens), len(gens), n_j
 
 
 def extract_prompt_module():
-    """_LANG_NAME, _judge_messages and _parse_judge, verbatim from src/steering_causal.py."""
+    """The judge prompt and parser, verbatim from src/steering_causal.py."""
     path = os.path.join(ROOT, "src", "steering_causal.py")
     src = open(path, encoding="utf-8").read()
-    want = {"_LANG_NAME", "_judge_messages", "_parse_judge"}
+    want = {"_LANG_NAME", "_judge_messages", "_judge_json_object", "_judge_bool", "_parse_judge"}
     parts = []
     for node in ast.parse(src).body:
         name = getattr(node, "name", None) or (
@@ -96,9 +107,13 @@ def calibration_sample(n_per_lang, seed):
     rng = random.Random(seed)
     by_lang = defaultdict(list)
     for d in table_runs(CALIB_MODELS):
-        if d.endswith("_en2en") or needs_judge(d)[0]:
+        # "complete" here is the row-count rule the paper's calibration set was drawn with
+        # (a judged row per generation, failed verdicts included); those rows are skipped below
+        jp = os.path.join(d, "judged.jsonl")
+        if (d.endswith("_en2en") or not os.path.exists(jp)
+                or len(read_jsonl(jp)) < len(unique_records(d))):
             continue
-        texts = {_gen_key(r): r for r in unique_records(os.path.join(d, "generations.scored.jsonl"))}
+        texts = {_gen_key(r): r for r in unique_records(d)}
         for j in read_jsonl(os.path.join(d, "judged.jsonl")):
             g = texts.get(_gen_key(j))
             if g is None or j.get("j_emotion") is None:
@@ -115,60 +130,63 @@ def calibration_sample(n_per_lang, seed):
     return out
 
 
-README = """# gpt-oss-120b steering judge — bundle {n}
+README = """# gpt-oss-120b steering judge, bundle {n}
 
-打包時間：{date}（來源：emotion_llama repo，`scripts/pack_judge_bundle.py`）
+Packed {date} by `scripts/pack_judge_bundle.py` (emotion-langcal).
 
-## 這是什麼
+## What this is
 
-一批 LLM steering 實驗的生成文字，需要用 **openai/gpt-oss-120b** 當 judge 評分：判斷每段文字的
-主導情緒、是否以指定語言寫成、流暢度 1–5。原本的 judge 是 NVIDIA NIM 上的 gpt-oss-120b，
-該模型已於 2026-09-03 從 NIM 下架，所以改在這台機器用 vLLM 自架**同一個開源權重模型**來補判。
-已經判過的資料不會重判，這裡只有缺的部分；為了和舊結果可比，**請求參數必須和原本完全相同**，
-`judge_gptoss.py` 已經寫死，不要改。
+Generations of LLM steering runs that need a verdict from **openai/gpt-oss-120b**: the
+dominant emotion of each text, whether it is written in the requested language, and a
+fluency rating from 1 to 5. The paper's verdicts came from gpt-oss-120b hosted on NVIDIA
+NIM; the model left NIM on 2026-09-03, so the same open weights are served here with vLLM.
+Runs that are already fully judged are not included. For the new verdicts to be comparable
+with the old ones, **the request must be exactly the original one**; `judge_gptoss.py`
+fixes it, do not change it.
 
-- 要判的 run：**{n_runs} 個，共 {n_rows} 列**（明細見 `manifest.json`）
+- Runs to judge: **{n_runs}, {n_rows} rows** (details in `manifest.json`)
 {calib_line}
-- 預估：單張 H100、`--concurrency 64`，每列約 300–600 tokens 輸出，約 {eta}。
+- Estimate: one H100 at `--concurrency 64`, about 300-600 output tokens per row, about {eta}.
 
-## 不可以改的東西（會讓結果和舊資料不可比）
+## What must not change (it would make the results incomparable)
 
-- 模型：`openai/gpt-oss-120b` 原版權重（MXFP4），不要換量化版或 20b。
-- 請求：`temperature=0.0, top_p=1.0, max_tokens=4096`，不送 `reasoning_effort`（用預設值），
-  system + user 兩則訊息（`judge_prompt.py`，從原始碼逐字抽出）。
-- 不要修改 `judge_prompt.py`、`judge_gptoss.py` 的請求內容。
+- Model: the original `openai/gpt-oss-120b` weights (MXFP4); no other quantization, not 20b.
+- Request: `temperature=0.0, top_p=1.0, max_tokens=4096`, no `reasoning_effort` (server
+  default), one system and one user message (`judge_prompt.py`, extracted verbatim).
+- Do not edit the requests in `judge_prompt.py` or `judge_gptoss.py`.
 
-## 步驟
+## Steps
 
-### 1. 環境（Python ≥ 3.10，CUDA 可用的 H100）
+### 1. Environment (Python >= 3.10, an H100 with CUDA)
 
 ```bash
-python -m venv vllm-env && source vllm-env/bin/activate    # 或 conda
-pip install -U vllm requests          # vLLM >= 0.10.2 才有 gpt-oss 支援；裝最新版即可
+python -m venv vllm-env && source vllm-env/bin/activate    # or conda
+pip install -U vllm requests          # vLLM >= 0.10.2 supports gpt-oss; the latest is fine
 ```
 
-### 2. 下載權重（約 65 GB）
+### 2. Weights (about 65 GB)
 
 ```bash
-pip install -U "huggingface_hub[cli]"
-huggingface-cli download openai/gpt-oss-120b --exclude "original/*" "metal/*" \\
+pip install -U huggingface_hub
+hf download openai/gpt-oss-120b --exclude "original/*" --exclude "metal/*" \\
     --local-dir ./gpt-oss-120b
 ```
 
-如果這台機器不能連 HuggingFace，請從能連網的機器下載同一個資料夾再搬過來。
+If this machine cannot reach Hugging Face, download the same folder elsewhere and copy it over.
 
-### 3. 啟動 vLLM server
+### 3. Start the vLLM server
 
 ```bash
 vllm serve ./gpt-oss-120b --served-model-name openai/gpt-oss-120b \\
     --max-model-len 8192 --gpu-memory-utilization 0.92 --max-num-seqs 128 --port 8000
 ```
 
-- 有多張 H100：每張卡各開一個 server（`CUDA_VISIBLE_DEVICES=i`，port 8000、8001…），
-  再把所有網址用逗號傳給 `--base_url`；這比 tensor parallel 吞吐更高。
-- 等 log 出現 `Application startup complete` 再進行下一步。
+- With several H100s, start one server per card (`CUDA_VISIBLE_DEVICES=i`, ports 8000,
+  8001, ...) and pass all URLs, comma-separated, to `--base_url`; this gives more
+  throughput than tensor parallelism.
+- Wait for `Application startup complete` in the log before going on.
 
-### 4. Smoke test（確認答案在 `content` 欄位）
+### 4. Smoke test (the answer must be in `content`)
 
 ```bash
 curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{{
@@ -177,45 +195,47 @@ curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -
   | python -c "import sys,json; m=json.load(sys.stdin)['choices'][0]['message']; print(repr(m.get('content')))"
 ```
 
-應該印出含 `{{"ok": true}}` 的字串。若 `content` 是空的、JSON 跑到 `reasoning`/`reasoning_content`，
-`judge_gptoss.py` 會自動 fallback，可以繼續；若整段 harmony 原始標記（`<|channel|>` 等）出現在
-`content`，代表 vLLM 版本太舊，請升級。
+This should print a string containing `{{"ok": true}}`. If `content` is empty and the JSON
+is in `reasoning` / `reasoning_content`, `judge_gptoss.py` falls back to it and you can go
+on. If raw harmony markup (`<|channel|>` and the like) appears in `content`, vLLM is too
+old; upgrade it.
 
-### 5. 校準（必做，通過才跑第 6 步）{calib_step}
+### 5. Calibration (required; continue to step 6 only if it passes){calib_step}
 
-### 6. 正式評分
+### 6. Judge
 
 ```bash
 python judge_gptoss.py --inputs inputs --out results --concurrency 64 \\
-    --base_url http://localhost:8000/v1        # 多個 server 用逗號分隔
+    --base_url http://localhost:8000/v1        # several servers: comma-separated
 ```
 
-- 可中斷續跑：再執行同一行指令會跳過已完成的列。
-- 結束時印出 `ALL DONE: ... unparsed (x%)`；`results/SUMMARY.json` 有每個 run 的統計。
-  unparsed 正常應 < 1%。若某個 run 的 unparsed 偏高，再跑一次同一行指令（會自動重試失敗列）。
-- 吞吐參考：`--concurrency` 可以拉到 128–256（server 的 `--max-num-seqs` 要跟著調高）。
+- Resumable: rerunning the same command skips finished rows and retries failed ones.
+- At the end it prints `ALL DONE: ... unparsed (x%)`; `results/SUMMARY.json` has per-run
+  counts. Unparsed should normally be below 1%. If a run is higher, run the same command
+  again (failed rows are retried).
+- Throughput: `--concurrency` can go to 128-256 (raise the server's `--max-num-seqs` too).
 
-### 7. 要傳回的檔案
-
-把以下打包傳回（WinSCP）：
+### 7. What to send back
 
 ```bash
 tar czf judge_results_bundle{n}.tar.gz results/ results_calibration/ manifest.json
 ```
 
-並回報：第 5 步的 calib_check 輸出全文、第 6 步最後的 `ALL DONE` 那一行、使用的 vLLM 版本
-（`python -c "import vllm; print(vllm.__version__)"`）與 GPU 數量。
+Also report the full output of `calib_check.py` (step 5), the final `ALL DONE` line of
+step 6, the vLLM version (`python -c "import vllm; print(vllm.__version__)"`) and the
+number of GPUs. Import the results with `scripts/import_judge_bundle.py`.
 
-## 檔案格式
+## File formats
 
-- `inputs/<run_id>.jsonl`：一列一段生成，欄位 `target, source, prompt_idx, emotion, condition,
-  alpha, dir_idx, text`。`run_id` = `<受測模型>__<run 目錄名>`。
-  有些 run 的列會多一個 `judge_options`（情緒選項清單，例如 20 個情緒）；`judge_gptoss.py`
-  會自動用它取代預設的四個情緒，不需要另外設定。
-- `results/<run_id>.judged.jsonl`：前 7 個欄位原樣保留，加上 `j_emotion, j_language_ok, j_fluency`
-  （失敗的列為 null，另有 `_error`）。這與原 pipeline 的 `judged.jsonl` 相同格式。
-- `calibration/<run_id>.jsonl`：多了 `ref_emotion, ref_language_ok, ref_fluency`，
-  是 NIM 版 gpt-oss-120b 當時給的判定。
+- `inputs/<run_id>.jsonl`: one generation per line, fields `target, source, prompt_idx,
+  emotion, condition, alpha, dir_idx, text`. `run_id` = `<reader model>__<run directory>`.
+  Rows of some runs carry `judge_options` (the emotion labels offered, for example 20
+  emotions); `judge_gptoss.py` uses it in place of the default four emotions.
+- `results/<run_id>.judged.jsonl`: the first 7 fields unchanged plus `j_emotion,
+  j_language_ok, j_fluency` (null on failure, with `_error`). Same format as the
+  pipeline's `judged.jsonl`.
+- `calibration/<run_id>.jsonl`: additionally `ref_emotion, ref_language_ok, ref_fluency`,
+  the verdicts the NIM-hosted gpt-oss-120b gave.
 """
 
 CALIB_STEP = """
@@ -225,14 +245,15 @@ python judge_gptoss.py --inputs calibration --out results_calibration --concurre
 python calib_check.py --calib calibration --results results_calibration
 ```
 
-這批 {n} 列是 NIM 版 gpt-oss-120b 已經判過的資料（13 種語言、各種條件）。
-`calib_check.py` 印出 `PASS` 才繼續；`FAIL`（hit agreement < 0.92 或解析率 < 97%）請**停下來**，
-把輸出全文回報，不要調參數硬跑。"""
+These {n} rows were already judged by the NIM-hosted gpt-oss-120b (13 languages, all
+conditions). Continue only if `calib_check.py` prints `PASS`. On `FAIL` (hit agreement
+< 0.92 or parse rate < 97%) **stop** and report the full output; do not tune parameters
+to force it through."""
 
 NO_CALIB_STEP = """
 
-這一包沒有附校準集（第一包已做過）。如果換了機器、vLLM 版本或模型檔，請用第一包的
-`calibration/` 重做一次再跑。"""
+This bundle has no calibration set (the first bundle had one). If the machine, the vLLM
+version or the weights changed, rerun the calibration of the first bundle before judging."""
 
 
 def main():
@@ -262,8 +283,7 @@ def main():
         need, n_gen, n_j = needs_judge(d)
         if not need:
             continue
-        ok = (os.path.exists(os.path.join(d, "generations.scored.jsonl")) if args.run_glob
-              else generation_complete(d)[0])
+        ok = (records_path(d) is not None if args.run_glob else generation_complete(d)[0])
         if not ok:
             skipped.append(f"{rid} (still generating: {n_gen} rows)")
         elif rid in sent and not args.resend:
@@ -286,8 +306,7 @@ def main():
     manifest = {"bundle": n, "created": datetime.now().isoformat(timespec="seconds"),
                 "judge": "openai/gpt-oss-120b", "runs": []}
     for d, rid, n_gen, n_j in runs:
-        rows = [{k: r.get(k) for k in FIELDS}
-                for r in unique_records(os.path.join(d, "generations.scored.jsonl"))]
+        rows = [{k: r.get(k) for k in FIELDS} for r in unique_records(d)]
         # 07 --judge_emotions: the run is judged against its own label set
         jo = os.path.join(d, "judge_emotions.json")
         if os.path.exists(jo):
@@ -315,9 +334,10 @@ def main():
     with open(os.path.join(bdir, "README.md"), "w", encoding="utf-8") as f:
         f.write(README.format(
             n=n, date=f"{datetime.now():%F %H:%M}", n_runs=len(runs), n_rows=n_rows,
-            calib_line=(f"- 校準集：{n_calib} 列（NIM 版 gpt-oss-120b 已判過，用來確認自架版判斷一致）"
-                        if with_calib else "- 校準集：無（見第 5 步）"),
-            eta=f"{max(hours, 0.5):.1f} 小時（保守估計；多張 H100 可線性縮短）",
+            calib_line=(f"- Calibration set: {n_calib} rows already judged by the NIM-hosted "
+                        "gpt-oss-120b, to confirm the self-hosted model agrees"
+                        if with_calib else "- Calibration set: none (see step 5)"),
+            eta=f"{max(hours, 0.5):.1f} hours (conservative; scales down linearly with more H100s)",
             calib_step=CALIB_STEP.format(n=n_calib) if with_calib else NO_CALIB_STEP))
     tar_path = os.path.join(BUNDLES, f"judge_bundle_{n}.tar.gz")
     with tarfile.open(tar_path, "w:gz") as tar:

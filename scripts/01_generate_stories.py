@@ -1,27 +1,34 @@
 #!/usr/bin/env python
 """Generate emotional stories via the NVIDIA NIM chat API (build.nvidia.com).
 
-Stories now share a single per-language file, regardless of which local model
-will later extract activations from them:
+Stories share a single per-language file, regardless of which local model will
+later extract activations from them (the tree follows EMOTION_OUTPUTS_DIR):
 
     outputs/<language>/stories/stories.jsonl
+
+Emotional stories and the neutral narratives (--emotions neutral) are appended to
+the same file; scripts/01_split_stories.py then writes the emotion-only splits, the
+splits including neutral, and neutral_narratives.jsonl.
 
 Auth: export NVAPI_KEY before running. API model/URL/concurrency are read from
 the ``api:`` block in config/models.yaml; flags below override per-run.
 
 Usage:
-    NVAPI_KEY=... python scripts/01_generate_stories.py --language en
+    NVAPI_KEY=... python scripts/01_generate_stories.py --language en --emotions core20 --api_model google/gemma-4-31b-it
+    NVAPI_KEY=... python scripts/01_generate_stories.py --language en --emotions neutral --api_model google/gemma-4-31b-it
     NVAPI_KEY=... python scripts/01_generate_stories.py --language zh --emotions extended60
     NVAPI_KEY=... python scripts/01_generate_stories.py --language ko --concurrency 16
 
 Args:
     --language       Any language configured in config/languages.yaml (default: en)
-    --emotions       core20, extended60, or comma list (default: core20)
+    --emotions       core20, core20_neutral, extended60, or comma list such as neutral (default: core20)
     --resume         Skip already-generated (emotion, topic, repeat) rows (default: True)
     --concurrency    In-flight HTTPS calls (default: api.concurrency in models.yaml)
     --max_tokens     Per-completion token cap (default: api.max_tokens)
-    --api_model      Override NIM model id (default: api.model, e.g. openai/gpt-oss-120b)
-    --stories_per_topic  Override generation.stories_per_topic (outputs_followup/ uses 10)
+    --api_model      Override NIM model id (default: api.model, openai/gpt-oss-120b; the main
+                     stimuli were written by google/gemma-4-31b-it)
+    --stories_per_topic  Override generation.stories_per_topic (5; the GPT-OSS source tree
+                     of scripts/import_gpt_stories.py uses 10)
 """
 from __future__ import annotations
 
@@ -31,10 +38,12 @@ import argparse
 import logging
 
 from src.api_story_generator import ApiStoryGenConfig, ApiStoryGenerator
+from src import PROJECT_ROOT
 from src.common import (
     SUPPORTED_LANGUAGES,
     load_models_config,
     load_topics,
+    read_text_lines,
     resolve_emotions,
     resolve_language_cfg,
     set_seed,
@@ -52,7 +61,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--emotions",
         default="core20",
-        help="Emotion set name (core20/extended60) or comma-separated list.",
+        help="Emotion set name (core20, core20_neutral, extended60) or comma-separated list, e.g. neutral.",
     )
     p.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True,
                    help="Skip already-generated (emotion, topic, repeat) JSONL rows (default: True)")
@@ -67,7 +76,11 @@ def parse_args() -> argparse.Namespace:
                         "Raise it for accounts with a tighter NIM rate limit, e.g. 4.0 => 15 RPM.")
     p.add_argument("--stories_per_topic", type=int, default=None,
                    help="Override generation.stories_per_topic. outputs/ uses 5 (the config "
-                        "default); outputs_followup/ was generated with 10.")
+                        "default); the GPT-OSS source tree for import_gpt_stories.py uses 10.")
+    p.add_argument("--topics_file", default=None,
+                   help="Override the language's topic list (config/languages.yaml topics_file). "
+                        "The GPT-OSS zh and ko corpora used data/topics_<lang>.gptoss.txt, "
+                        "translations of the English list.")
     return p.parse_args()
 
 
@@ -82,7 +95,10 @@ def main() -> None:
     language_cfg = resolve_language_cfg(args.language)
 
     emotions = resolve_emotions(args.emotions)
-    topics_all = load_topics(args.language)
+    if args.topics_file:
+        topics_all = read_text_lines(PROJECT_ROOT / args.topics_file)
+    else:
+        topics_all = load_topics(args.language)
     n_topics = int(gen_cfg.get("n_topics", len(topics_all)))
     topics = topics_all[:n_topics]
 

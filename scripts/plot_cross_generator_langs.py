@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Appendix figure: cross-generator agreement for Ministral-3 14B in the 14 languages.
+"""Fig. 8 (App. D.1): cross-generator agreement for Ministral-3 14B in the 14 languages.
 
 (a) agreement between the emotion directions estimated from our (Gemma-4-31B) stimuli and
     from the GPT-OSS-120B stimuli: matched cosine, the 95th percentile of mismatched cosines

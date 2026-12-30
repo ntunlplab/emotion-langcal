@@ -4,11 +4,16 @@
 #
 #   NVAPI_KEY=... bash scripts/run_steer_judge.sh <family> <scale> <target_layer>
 #
-# Writes judged.jsonl next to each run's generations. The judge scores only the largest
-# alpha of a run, so the closed-loop arm is judged in two passes (gain 1, then gains 1
-# and 2); both append to judged.jsonl. Rerunning only judges rows without a verdict.
-# To judge with a self-hosted copy of the same model instead, see
-# scripts/pack_judge_bundle.py and scripts/import_judge_bundle.py.
+# Writes judged.jsonl next to each run's generations (generations.scored.jsonl, or
+# generations.jsonl when only that exists). The judge scores only the largest alpha of a
+# run, so the closed-loop arm is judged in two passes (gain 1, then gains 1 and 2); both
+# append to judged.jsonl. Rerunning only judges rows without a verdict: rows whose call
+# failed or whose reply could not be parsed are judged again.
+# The endpoint is config/models.yaml `api.base_url` (NVIDIA NIM, which no longer serves
+# gpt-oss-120b); point it at any OpenAI-compatible server of the same model. To judge with
+# a self-hosted copy without a key, or runs outside these four arms (alpha ablation,
+# 20-emotion experiment), use scripts/pack_judge_bundle.py and scripts/import_judge_bundle.py.
+# TARGETS=en judges the English-to-English runs (..._en2en).
 set -u
 cd "$(dirname "$0")/.."
 PY="${PYTHON:-python}"
@@ -34,6 +39,8 @@ arm_tag () {
   esac
 }
 
+lang_tag () { [ "$1" = en ] && echo en2en || echo "$1"; }
+
 for ARM in $ARMS; do
   case "$ARM" in setpoint) PASSES="1.0 1.0,2.0" ;; *) PASSES="0.1" ;; esac
   for L in $TARGETS; do
@@ -45,7 +52,7 @@ for ARM in $ARMS; do
         --target_layer "$TL" --inject_layers "$INJ" \
         --n_prompts 100 --max_new_tokens 256 \
         --clean_seed_dir data/steering_seeds_semantic200 \
-        --readout generation --run_tag "$(arm_tag "$ARM")_$L" --alphas_gen "$A" \
+        --readout generation --run_tag "$(arm_tag "$ARM")_$(lang_tag "$L")" --alphas_gen "$A" \
         $(arm_args "$ARM") --judge_only || echo "!! FAILED $ARM $L"
     done
   done

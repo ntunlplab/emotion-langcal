@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# Ministral-3-14B emotion-specificity steering (Appendix: All 20 Emotions).
+# Ministral-3-14B emotion-specificity steering (Appendix I.4, Table 30).
 #
 # E1  all 20 emotions, Raw (topic_paired) and LangCal (emotion_centered), en->en and
 #     en->{zh,fr,ar}: is control emotion-specific beyond the four emotions of Table 2,
@@ -26,9 +26,19 @@
 # baseline generations are copied from the alpha = 0.1 runs so they are shared with
 # Table 2 (they are judged again here, against the 20 labels).
 #
-# Generation only; judge separately (scripts/pack_judge_bundle.py --run_glob
-# "Ministral-3-14B-Instruct-2512-BF16/steering_generation_*_spec_*"). Resumable. A failed
-# job leaves <claim>/failed and is not retried; delete the claim directory to requeue.
+# Generation only. Judge through a bundle, which reads each run's judge_emotions.json
+# (run_steer_judge.sh covers only the four arms of Table 2):
+#
+#   python scripts/followup/_build_judge_ceiling_inputs.py      # judge-ceiling pseudo runs
+#   python scripts/pack_judge_bundle.py \
+#       --run_glob "Ministral-3-14B-Instruct-2512-BF16/steering_generation_spec_*"
+#   # run the bundle (README.md inside it), then
+#   python scripts/import_judge_bundle.py --results <unpacked results dir>
+#   python scripts/followup/specificity_emo20_report.py
+#
+# Resumable. A failed job leaves <claim>/failed and is not retried; delete the claim
+# directory to requeue. The en2en baselines are copied from ec_raw_nr_L27_sem200_en2en,
+# which TARGETS=en bash scripts/run_steer_gen.sh ministral large 27 produces.
 # ---------------------------------------------------------------------------
 set -u
 GPU="${1:?usage: bash scripts/followup/run_specificity.sh <gpu index> [e1|e2|all]}"

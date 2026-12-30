@@ -12,8 +12,11 @@ targets of the main table):
   Centered — emotion_centered en vector            (run ec_raw_nr_L27_sem200)
 
 (a) cosine(v_e^en [rotated], v_e^T) at the L27 trainonly vectors, averaged over
-    the four steered emotions. "Rotated" uses the leave-one-emotion-out map
-    fitted on the 20-emotion pool.
+    the four steered emotions. By default (the paper's figure, mean 0.97) "Rotated"
+    uses the leave-one-emotion-out map fitted on the 20-emotion pool. The steered
+    Rotated arm (tp_proc20, --align_fit all) fits the map with the steered emotion
+    included; --rotation_fit all plots the cosine of that injected direction instead
+    (mean 0.99 for Ministral-3 14B).
 (b) lift = cross hit rate − baseline P(judge says e), baseline averaged over the
     four emotions, from judged.jsonl.
 
@@ -65,7 +68,7 @@ def _cos(a, b):
     return float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b)))
 
 
-def alignment_cosines(lang: str) -> dict:
+def alignment_cosines(lang: str, loo: bool = True) -> dict:
     out = {}
     for method in ("topic_paired", "emotion_centered"):
         _, src, _, _ = load_vectors(MODEL_ID, "en", method, "trainonly")
@@ -74,7 +77,7 @@ def alignment_cosines(lang: str) -> dict:
         if method == "topic_paired":
             pool = [e for e in src if e in tgt]
             rot = aligned_source_vectors(src, tgt, EMOTIONS, method="procrustes_span",
-                                         fit_emotions=pool, loo=True)
+                                         fit_emotions=pool, loo=loo)
             out["Raw"] = raw
             out["Rotated"] = np.mean([_cos(rot[e], tgt[e]) for e in EMOTIONS])
         else:
@@ -92,10 +95,10 @@ def causal_lift(tag: str, lang: str) -> float:
     return float(hit - p_base)
 
 
-def collect() -> pd.DataFrame:
+def collect(loo: bool = True) -> pd.DataFrame:
     recs = []
     for lang in LANGS:
-        cos = alignment_cosines(lang)
+        cos = alignment_cosines(lang, loo=loo)
         for v in VARIANTS:
             recs.append({"lang": lang, "variant": v, "cosine": cos[v],
                          "lift": causal_lift(RUN_TAGS[v], lang)})
@@ -210,9 +213,12 @@ def main():
                    help="name the three variants in a legend instead of x tick labels")
     p.add_argument("--lift_percent", action="store_true",
                    help="panel (b) in percent with signed labels, as in the steering table")
+    p.add_argument("--rotation_fit", choices=["loo", "all"], default="loo",
+                   help="map behind the Rotated cosine: leave-one-emotion-out (paper figure) or "
+                        "fitted on all 20 emotions, as the steered Rotated arm is")
     args = p.parse_args()
 
-    df = collect()
+    df = collect(loo=args.rotation_fit == "loo")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.out.with_suffix(".csv"), index=False, float_format="%.4f")
     print(df.groupby("variant", sort=False)[["cosine", "lift"]].mean().round(3))

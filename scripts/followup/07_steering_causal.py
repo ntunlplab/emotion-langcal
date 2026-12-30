@@ -134,8 +134,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--target_layer", type=int, default=None,
                    help="Override the read-out layer (default: config target_layer_fraction). Use when "
                         "the single-layer vectors/instruments were built at a different depth than the "
-                        "current config points to (e.g. ministral large: emotion_centered.trainonly "
-                        "vectors + probe instruments are at L27, config 0.15 -> L6).")
+                        "current config points to. The paper runs pass it explicitly: 27 (Ministral-3 14B), "
+                        "24 (Qwen-3 8B), 18 (Qwen-2.5 7B), 28 (Gemma-4 E4B). The injected single-layer "
+                        "direction and the probe instruments come from the vector files, built at "
+                        "round(n_layers * 2/3) by scripts/followup/03_compute_vectors.py; for Qwen-2.5 7B "
+                        "that is layer 19, one above the read-out layer 18.")
     p.add_argument("--batch_size", type=int, default=16, help="Representation forward batch size.")
     p.add_argument("--score_batch_size", type=int, default=8,
                    help="Batch size for re-extracting generated text (lower if the scoring forward OOMs).")
@@ -153,7 +156,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no_resume", action="store_true")
     p.add_argument("--use_seed_whitelist", action="store_true",
                    help="Generation only: restrict continuation seeds to the low-valence ids in "
-                        "<stories>/seed_whitelist.txt (from scripts/followup/_seed_neutrality_judge.py, "
+                        "<stories>/seed_whitelist.txt (from a seed neutrality screen not included in this release, "
                         "Strategy 1 data cleaning) so the seed's intrinsic emotional pull doesn't "
                         "swamp the injected vector.")
     p.add_argument("--clean_seed_dir", "--continuation_seed_dir", dest="clean_seed_dir", default=None,
@@ -205,10 +208,10 @@ def write_representation_report(res, source, emotions, alphas, inject_layers, ta
     amax = max(alphas)
     if scale_mode == "setpoint":
         alpha_label = "gain g (setpoint)"
-        inject_formula = "g·(ρ‖h‖−h·û)·û（閉環設定點：調節到情緒自然投影水位）"
+        inject_formula = "g·(ρ‖h‖−h·û)·û (closed-loop setpoint: regulate toward the emotion's natural projection level)"
     else:
         alpha_label = "alpha (× residual norm)" if norm_rel else "alpha (units of S_e)"
-        inject_formula = "α·‖h‖·û（範數相對）" if norm_rel else "α·Sₑ·û"
+        inject_formula = "α·‖h‖·û (norm-relative)" if norm_rel else "α·Sₑ·û"
     sc.plot_dose(res["dP_curve"], alphas, done, "Delta P(e)",
                  f"hook probe dose-response ({source} -> target)", out_dir / "dose_response_probe.png",
                  xlabel=alpha_label, conditions=conditions)
@@ -234,25 +237,28 @@ def write_representation_report(res, source, emotions, alphas, inject_layers, ta
                 for ai, a in enumerate(alphas):
                     w.writerow([T, c, a, f"{res['dP_curve'][T][c][ai]:.4f}", f"{res['ccos_curve'][T][c][ai]:.4f}"])
 
-    L = [f"## 3b. 跨語表徵層 steering（hook 版，真實 forward；{source} → 其他語言）{variant_note}\n"]
-    L.append(f"在目標層下方 `{inject_layers}` 注入 `{inject_formula}`（與 §4 生成**共用同一組層、同一組對照方向、"
-             f"同一個 scale_mode={scale_mode}** —— 兩個 readout 是同一個介入），"
-             f"讓擾動經過真實 transformer 層的非線性後，再讀第 {target_layer} 層 mean-pool 表徵（"
-             "`ActivationExtractor`，與 step-02/probe 一致）。**這是 §3 的因果（表徵層）版本。**\n")
+    L = [f"## 3b. Cross-lingual representation-level steering (hooks, real forward pass; {source} -> other languages){variant_note}\n"]
+    L.append(f"`{inject_formula}` is injected at `{inject_layers}`, below the target layer (the same layers, "
+             f"control directions and scale_mode={scale_mode} as the generation read-out of section 4, so both "
+             f"read-outs measure one intervention). The perturbation passes through the real transformer layers "
+             f"before the mean-pooled representation of layer {target_layer} is read (`ActivationExtractor`, as in "
+             "step 02 and the probe). This is the causal, representation-level counterpart of section 3.\n")
     L.append("| target | " + " | ".join(conditions) + " |")
     L.append("|---|" + "---|" * len(conditions))
     for T in done:
         b = res["control_bar"][T]
         cells = [f"**{b[c]:.3f}**" if c == focus else f"{b[c]:.3f}" for c in conditions]
         L.append(f"| {T} | " + " | ".join(cells) + " |")
-    L.append(f"\n表為 α={amax} 的 ΔP(e)（跨情緒平均，{alpha_label}）。")
+    L.append(f"\nDelta P(e) at alpha={amax}, averaged over emotions ({alpha_label}).")
     if {"mismatched", "random"}.issubset(conditions):
         ok = all(res["control_bar"][T]["cross"] > max(res["control_bar"][T]["mismatched"],
                  res["control_bar"][T]["random"], 0) for T in done)
-        L.append(f"\n**判讀**：cross 明顯 > mismatched/random/0、opposite 為負，且效果在真實 forward 傳遞後仍存在，"
-                 f"即構成 §3 的因果（表徵層）證據。{'本批符合此型態。' if ok else '本批部分語言未明顯勝出，見圖。'}\n")
+        L.append(f"\n**Reading**: cross clearly above mismatched/random/0 and opposite negative, after real forward "
+                 f"propagation, is causal representation-level evidence. "
+                 f"{'This batch shows that pattern.' if ok else 'Some languages in this batch do not clearly win; see the figures.'}\n")
     else:
-        L.append("\n**判讀**：本批只跑指定條件；重點比較 cross 與 same，完整對照組需另跑 mismatched/random/opposite。\n")
+        L.append("\n**Reading**: only the requested conditions were run; compare cross with same. The full control "
+                 "set needs mismatched/random/opposite runs.\n")
     L.append(f"![control comparison]({subdir}/control_comparison.png)\n")
     L.append(f"![probe dose-response]({subdir}/dose_response_probe.png)\n")
     L.append(f"![centroid dose-response]({subdir}/dose_response_centroid.png)\n")
@@ -348,13 +354,14 @@ def aggregate_generation(records, judged, source, targets, emotions, alphas,
 
     judge_tbl = _aggregate_judge(judged, targets, conditions=conditions) if judged else None
     if scale_mode == "setpoint":
-        inject_note = (f"在層帶 `{gen_layers}` 做**閉環設定點調控** `h+=g·(ρ‖h‖−h·û)·û`"
-                       "（ρ＝該層情緒自然投影水位，來自模型自身激活統計；g＝gain，無 α）")
+        inject_note = (f"closed-loop setpoint control `h+=g·(ρ‖h‖−h·û)·û` at layers `{gen_layers}` "
+                       "(ρ = the emotion's natural projection level at that layer, from the model's own "
+                       "activations; g = gain, no alpha)")
     elif norm_rel:
-        inject_note = (f"在後段層帶 `{gen_layers}` 注入 `α·‖h‖·û`（**殘差範數相對縮放**："
-                       "方向取單位向量，量級＝α×該層殘差範數，逐層自動校準；α 為殘差範數的比例）")
+        inject_note = (f"`α·‖h‖·û` injected at layers `{gen_layers}` (residual-norm-relative: unit direction, "
+                       "magnitude alpha times that layer's residual norm)")
     else:
-        inject_note = f"在 `{gen_layers}` 注入 `α·Sₑ·û`"
+        inject_note = f"`α·Sₑ·û` injected at `{gen_layers}`"
     _write_generation_report(tag, source, targets, emotions, alphas, amax, control_bar,
                              ret_cross, rep_cross, judge_tbl,
                              rep_cross_present=representation_cross is not None,
@@ -401,52 +408,57 @@ def _write_generation_report(tag, source, targets, emotions, alphas, amax, contr
                              conditions=None):
     conditions = conditions or sc.STEERED_CONDITIONS
     focus = "cross" if "cross" in conditions else conditions[0]
-    L = [f"## 4. 跨語生成層 steering（{source} → 其他語言，真實 hook 注入＋生成）{variant_note}\n"]
-    note = inject_note or "在目標層下方注入 `α·Sₑ·û`"
-    L.append(f"模型續寫**目標語言中性故事**時注入來源語言情緒向量（{note}），"
-             "再把生成文字重抽 target 層 activation 餵**目標語言 probe** 讀 ΔP(e)，並量語言保持率與重複率。"
-             "**這是 §3b 表徵結果的因果（行為層）對應。**\n")
+    L = [f"## 4. Cross-lingual generation-level steering ({source} -> other languages, hook injection during generation){variant_note}\n"]
+    note = inject_note or "`α·Sₑ·û` injected below the target layer"
+    L.append(f"The source-language emotion direction is injected while the model continues a target-language "
+             f"neutral story ({note}). The generated text is re-extracted at the target layer and read by the "
+             "target-language probe (Delta P(e)); language retention and trigram repetition are measured too. "
+             "This is the behavioural counterpart of the representation result of section 3b.\n")
     L.append("| target | " + " | ".join(conditions) + " |")
     L.append("|---|" + "---|" * len(conditions))
     for T in targets:
         b = control_bar[T]
         cells = [f"**{b[c]:.3f}**" if c == focus else f"{b[c]:.3f}" for c in conditions]
         L.append(f"| {T} | " + " | ".join(cells) + " |")
-    L.append(f"\n表為 α={amax} 時生成文字的 ΔP(e)（跨情緒平均，相對同 prompt 無 steering baseline）。")
-    L.append("\n**生成品質（cross 條件）**\n")
+    L.append(f"\nDelta P(e) of the generated text at alpha={amax}, averaged over emotions, relative to the "
+             "unsteered baseline of the same prompt.")
+    L.append("\n**Generation quality (cross condition)**\n")
     L.append("| target | " + " | ".join(f"α={a}" for a in alphas) + " |")
     L.append("|---|" + "---|" * len(alphas))
     for T in targets:
-        L.append(f"| {T} 語言保持 | " + " | ".join(f"{ret_cross[T][a]:.2f}" for a in alphas) + " |")
-        L.append(f"| {T} 重複率 | " + " | ".join(f"{rep_cross[T][a]:.2f}" for a in alphas) + " |")
+        L.append(f"| {T} language retention | " + " | ".join(f"{ret_cross[T][a]:.2f}" for a in alphas) + " |")
+        L.append(f"| {T} repetition | " + " | ".join(f"{rep_cross[T][a]:.2f}" for a in alphas) + " |")
     if {"mismatched", "random"}.issubset(conditions):
         ok = all(control_bar[T]["cross"] > max(control_bar[T]["mismatched"], control_bar[T]["random"], 0)
                  for T in targets)
-        L.append(f"\n**判讀**：cross 明顯 > mismatched/random/0、opposite 為負、且語言保持率不崩 → "
-                 f"英文情緒向量能因果地改變目標語言生成的情緒色彩。"
-                 f"{'本批符合此型態。' if ok else '本批部分語言未明顯勝出，見圖。'}\n")
+        L.append(f"\n**Reading**: cross clearly above mismatched/random/0, opposite negative and language "
+                 f"retention intact means the English emotion direction causally changes the emotional tone of "
+                 f"target-language generation. "
+                 f"{'This batch shows that pattern.' if ok else 'Some languages in this batch do not clearly win; see the figures.'}\n")
     else:
-        L.append("\n**判讀**：本批只跑指定條件；重點比較 cross 與 same，完整對照組需另跑 mismatched/random/opposite。\n")
+        L.append("\n**Reading**: only the requested conditions were run; compare cross with same. The full control "
+                 "set needs mismatched/random/opposite runs.\n")
     if judge_tbl:
-        L.append(f"### LLM judge（NIM，α={amax} 子集）\n")
+        L.append(f"### LLM judge (alpha={amax} subset)\n")
         jcols = ["baseline"] + conditions
-        L.append("| target | 指標 | " + " | ".join(jcols) + " |")
+        L.append("| target | metric | " + " | ".join(jcols) + " |")
         L.append("|---|---|" + "---|" * len(jcols))
         for T in targets:
             jt = judge_tbl.get(T, {})
             def cell(c, k):
                 v = jt.get(c, {}).get(k)
                 return f"{v:.2f}" if isinstance(v, float) else "—"
-            L.append(f"| {T} | 情緒命中率 | " + " | ".join(cell(c, "match") for c in jcols) + " |")
-            L.append(f"| {T} | 語言正確率 | " + " | ".join(cell(c, "lang_ok") for c in jcols) + " |")
-            L.append(f"| {T} | 流暢度(1-5) | " + " | ".join(cell(c, "fluency") for c in jcols) + " |")
-        L.append("\nJudge 為輔證（語意層）。\n")
+            L.append(f"| {T} | emotion hit rate | " + " | ".join(cell(c, "match") for c in jcols) + " |")
+            L.append(f"| {T} | language validity | " + " | ".join(cell(c, "lang_ok") for c in jcols) + " |")
+            L.append(f"| {T} | fluency (1-5) | " + " | ".join(cell(c, "fluency") for c in jcols) + " |")
+        L.append("\nHit rates here exclude unparsed verdicts; scripts/steering_tables.py counts them as misses.\n")
     if rep_cross_present:
-        L.append("### 跨 read-out 比較\n")
-        L.append("- **cross_readout**：pilot（後處理）/ hook（表徵）/ generation（行為）三者 α=1 的 cross ΔP(e)。"
-                 "**量級不可 1:1 比**（注入與讀出不同），重點是三者方向是否一致為正、且都勝過對照。\n")
+        L.append("### Comparison across read-outs\n")
+        L.append("- **cross_readout**: cross Delta P(e) at alpha=1 for the pilot (post hoc), hook (representation) "
+                 "and generation (behaviour) read-outs. Magnitudes are not comparable 1:1 (different injection and "
+                 "read-out); what matters is whether all three are positive and above the controls.\n")
         L.append(f"![cross read-out]({subdir}/cross_readout.png)\n")
-    L.append("### 圖\n")
+    L.append("### Figures\n")
     L.append(f"![control comparison]({subdir}/control_comparison.png)\n")
     L.append(f"![probe dose-response]({subdir}/dose_response_probe.png)\n")
     L.append(f"![per-emotion dP]({subdir}/per_emotion_dP_heatmap.png)\n")
@@ -482,9 +494,9 @@ def main() -> None:
             raise SystemExit("--per_layer_vectors only supports --conditions same[,cross] "
                              f"(got {conditions}); other controls need per-layer alignment (not built).")
         if "cross" in conditions and args.align not in {"none", "procrustes", "procrustes_span"}:
-            # CLONE CHANGE: 'none' added. Raw per-layer cross injects the source's own
-            # layer-l vector unrotated — no map to build, so there is nothing missing.
-            # ridge stays excluded (never validated per-layer).
+            # 'none' is allowed: raw per-layer cross injects the source's own layer-l
+            # vector unrotated, so there is no map to build. ridge stays excluded
+            # (never validated per-layer).
             raise SystemExit("per-layer cross needs --align none, procrustes or procrustes_span.")
     if args.scale_mode == "setpoint" and not args.per_layer_vectors:
         raise SystemExit("--scale_mode setpoint requires --per_layer_vectors (per-layer rho targets).")
@@ -545,7 +557,7 @@ def main() -> None:
     suf = f"_{args.run_tag}" if args.run_tag else ""
     hook_subdir, gen_subdir = "steering_hook" + suf, "steering_generation" + suf
     hook_sec, gen_sec = "31_steering_hook" + suf, "40_steering_generation" + suf
-    vnote = (f"｜method={args.vector_method}, align={args.align}"
+    vnote = (f" | method={args.vector_method}, align={args.align}"
              + (f"(λ={args.align_lambda})" if args.align == "ridge" else "")) if (suf or args.align != "none"
              or args.vector_method != "topic_paired") else ""
     hook_dir = analysis_dir(tag) / hook_subdir; hook_dir.mkdir(parents=True, exist_ok=True)
@@ -573,6 +585,39 @@ def main() -> None:
         judged_path = gen_dir / f"judged_{args.judge_model.split('/')[-1]}.jsonl"
     else:
         judged_path = gen_dir / "judged.jsonl"
+
+    # judge-only path: no model, vectors or instruments needed. Reads
+    # generations.scored.jsonl, or generations.jsonl when the scored file is absent
+    # (the released dataset ships only the latter).
+    if args.judge_only:
+        rows_path = sc.generation_rows_path(gen_dir)
+        if rows_path is None:
+            raise SystemExit(f"--judge_only needs {scored_path} or {gen_path}; run the generation phase first.")
+        if rows_path != scored_path:
+            logger.warning("%s not found; judging %s (no probe scores, so the report has no Delta P).",
+                           scored_path.name, rows_path)
+        records = sc.read_jsonl(rows_path)
+        judged = sc.run_judge(records, judge_emotions, judged_path, judge_alpha=max(alphas_gen),
+                              judge_conditions=["baseline"] + conditions,
+                              api_cfg=judge_api_cfg, resume=not args.no_resume)
+        instruments_by_lang = {}
+        for T in targets:
+            inst = sc.load_steering_instruments(T, tag)
+            if inst is not None:
+                instruments_by_lang[T] = inst
+        has_scores = any(r.get("p_vec") is not None for r in records)
+        missing_inst = [T for T in targets if T not in instruments_by_lang]
+        if has_scores and missing_inst:
+            logger.warning("no instruments for %s; verdicts written to %s, report section skipped.",
+                           missing_inst, judged_path)
+            return
+        aggregate_generation(records, judged, source, targets, emotions, alphas_gen,
+                             instruments_by_lang, tag, gen_dir, subdir=gen_subdir,
+                             sec_key=gen_sec, variant_note=vnote,
+                             scale_mode=gen_scale, gen_layers=gen_layers,
+                             conditions=conditions)
+        assemble_report(tag, model_id, [source] + targets)
+        return
 
     src = load_vectors(model_id, source, args.vector_method, "trainonly")
     if src is None:
@@ -636,12 +681,9 @@ def main() -> None:
                 fit_pool = [e2 for e2 in svbl if e2 in vbl]
                 per_layer_cross_dirs = {e: {} for e in emotions}
                 if args.align == "none":
-                    # CLONE ADDITION: raw per-layer cross — inject the SOURCE's layer-l
-                    # vector unrotated, the per-layer counterpart of the broadcast
-                    # `--align none` arm. Upstream refused this because "per-layer
-                    # alignment (not built)"; it is simply the un-aligned direction, so
-                    # nothing needs building. Lets the setpoint track run without any
-                    # rotation machinery at all.
+                    # Raw per-layer cross: inject the SOURCE's layer-l vector unrotated,
+                    # the per-layer counterpart of the broadcast `--align none` arm. This
+                    # is what the closed-loop arm uses.
                     missing = [e for e in emotions if e not in svbl]
                     if missing:
                         raise SystemExit(f"[{T}] source ({source}) per-layer vectors missing {missing}")
@@ -727,22 +769,6 @@ def main() -> None:
     if not usable:
         raise SystemExit("No target had instruments + vectors + neutral centroid.")
     targets = usable
-
-    # judge-only path: no model needed
-    if args.judge_only:
-        if not scored_path.exists():
-            raise SystemExit(f"--judge_only needs {scored_path}; run the generation phase first.")
-        records = [json.loads(l) for l in scored_path.read_text(encoding="utf-8").split("\n") if l.strip()]  # not splitlines(): see src/steering_causal.py
-        judged = sc.run_judge(records, judge_emotions, judged_path, judge_alpha=max(alphas_gen),
-                              judge_conditions=["baseline"] + conditions,
-                              api_cfg=judge_api_cfg, resume=not args.no_resume)
-        aggregate_generation(records, judged, source, targets, emotions, alphas_gen,
-                             instruments_by_lang, tag, gen_dir, subdir=gen_subdir,
-                             sec_key=gen_sec, variant_note=vnote,
-                             scale_mode=gen_scale, gen_layers=gen_layers,
-                             conditions=conditions)
-        assemble_report(tag, model_id, [source] + targets)
-        return
 
     # load model once for whichever read-outs are selected
     from src.activation_extractor import ActivationExtractor

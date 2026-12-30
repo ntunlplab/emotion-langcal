@@ -6,15 +6,20 @@ the steering results do not depend on the GPT-OSS-120B judge. This writes
 judged_<model-slug>.jsonl next to the original judged.jsonl, which is left untouched.
 
 Unlike `07_steering_causal.py --judge_only` this loads no vectors and rewrites no report:
-it reads generations.scored.jsonl and calls the same src.steering_causal.run_judge (same
-prompt, parser, retries and api config), once per distinct alpha so the setpoint arm's
-two gains are both covered. Duplicate generation rows (left by resumed runs) collapse on
-_gen_key. Runs are claimed with atomic mkdir under outputs/_rejudge_claims/<slug>/, so
-several processes can share the queue. Verdicts that come back unparseable are retried
-in up to --repair_passes extra passes.
+it reads generations.scored.jsonl (or generations.jsonl, which is what the released
+dataset ships) and calls the same src.steering_causal.run_judge (same prompt, parser,
+retries and api config), once per distinct alpha so the setpoint arm's two gains are both
+covered. Duplicate generation rows (left by resumed runs) collapse on _gen_key. Runs are
+claimed with atomic mkdir under outputs/_rejudge_claims/<slug>/, so several processes can
+share the queue. Verdicts that come back unparseable are retried in up to --repair_passes
+extra passes. The endpoint is config/models.yaml `api.base_url`.
 
-    NVAPI_KEY=... python scripts/rejudge_steering.py --judge_model <provider>/nemotron-3-ultra-550b-a55b --models Qwen3-8B
-    python scripts/rejudge_steering.py --judge_model ... --models Qwen3-8B --dry_run
+The paper's second-judge check (the twelve Qwen-3 8B LangCal runs; zh was only partly
+re-judged and is left out):
+
+    NVAPI_KEY=... python scripts/rejudge_steering.py --judge_model <provider>/nemotron-3-ultra-550b-a55b \
+        --models Qwen3-8B --arms LangCal --langs ar,de,es,fr,it,ja,ko,nl,ps,pt,sw,yo
+    # add --dry_run to list the runs and generation counts without calling the API
 """
 from __future__ import annotations
 
@@ -32,7 +37,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 from src.common import load_models_config  # noqa: E402
-from src.steering_causal import _gen_key, run_judge  # noqa: E402
+from src.steering_causal import _gen_key, generation_rows_path, run_judge  # noqa: E402
 from steering_tables import ARMS, LANGS  # noqa: E402
 
 EMOTIONS = ["happy", "loving", "sad", "angry"]
@@ -45,9 +50,13 @@ def read_jsonl(path):
         return [json.loads(l) for l in f.read().split("\n") if l.strip()]
 
 
-def table_runs(model_tags):
-    """Run directories the steering tables read: four arms x 13 languages (+ en2en)."""
-    pats = [re.compile(rf"({pat})_({'|'.join(LANGS)}|en2en)") for _, _, pat, _ in ARMS]
+def table_runs(model_tags, arms=None, langs=None):
+    """Run directories the steering tables read: four arms x 13 languages (+ en2en).
+    `arms` (names of steering_tables.ARMS, e.g. LangCal) and `langs` (target codes, en2en
+    included) restrict the selection."""
+    langs = list(langs) if langs else LANGS + ["en2en"]
+    pats = [re.compile(rf"({pat})_({'|'.join(langs)})") for arm, _, pat, _ in ARMS
+            if not arms or arm in arms]
     runs = []
     for tag in model_tags:
         for d in sorted(glob.glob(os.path.join(ROOT, "analysis", tag, "steering_generation_*"))):
@@ -57,13 +66,22 @@ def table_runs(model_tags):
     return runs
 
 
-def unique_records(scored_path):
-    """Generation rows deduplicated on _gen_key; [] while 07 has not written the scored
-    file yet (it appears only once a run's generation and re-scoring are finished)."""
-    if not os.path.exists(scored_path):
+def records_path(run_dir):
+    """generations.scored.jsonl, else generations.jsonl (released dataset), else None."""
+    p = generation_rows_path(run_dir)
+    return str(p) if p is not None else None
+
+
+def unique_records(path):
+    """Generation rows deduplicated on _gen_key (first occurrence); [] if the file does
+    not exist. `path` is a generations file or a run directory; for a directory the rows
+    come from records_path()."""
+    if path and os.path.isdir(path):
+        path = records_path(path)
+    if not path or not os.path.exists(path):
         return []
     seen, out = set(), []
-    for r in read_jsonl(scored_path):
+    for r in read_jsonl(path):
         k = _gen_key(r)
         if k not in seen:
             seen.add(k)
@@ -73,8 +91,9 @@ def unique_records(scored_path):
 
 def generation_complete(run_dir):
     """Every arm writes 100 baseline + 3x400 (actadd) or 100 + 4x400 (setpoint, two
-    gains) rows. A run below that is still generating and must not be claimed."""
-    n = len(unique_records(os.path.join(run_dir, "generations.scored.jsonl")))
+    gains) rows. A run below that is still generating and must not be claimed. With
+    generations.scored.jsonl absent, generations.jsonl is counted (released dataset)."""
+    n = len(unique_records(run_dir))
     return n >= (1700 if "sp_both" in os.path.basename(run_dir) else 1300), n
 
 
@@ -94,7 +113,7 @@ def drop_failed(judged_path):
 
 
 def judge_run(run_dir, slug, api_cfg, repair_passes):
-    records = unique_records(os.path.join(run_dir, "generations.scored.jsonl"))
+    records = unique_records(run_dir)
     judged_path = os.path.join(run_dir, f"judged_{slug}.jsonl")
     conds = sorted({r["condition"] for r in records})
     alphas = sorted({float(r["alpha"]) for r in records if r["condition"] != "baseline"})
@@ -122,6 +141,10 @@ def main():
     ap.add_argument("--judge_model", required=True)
     ap.add_argument("--models", default=",".join(DEFAULT_MODELS),
                     help="comma-separated model tags under analysis/")
+    ap.add_argument("--arms", default=None,
+                    help="comma-separated arms: Raw, Rotated, LangCal, closed_loop; default all")
+    ap.add_argument("--langs", default=None,
+                    help="comma-separated target languages (en2en for English to English); default all")
     ap.add_argument("--concurrency", type=int, default=None,
                     help="in-flight requests (default: api.judge_concurrency)")
     ap.add_argument("--repair_passes", type=int, default=2)
@@ -129,13 +152,19 @@ def main():
     args = ap.parse_args()
 
     slug = args.judge_model.split("/")[-1]
-    runs = table_runs([m for m in args.models.split(",") if m])
+    alias = {"closed_loop": "AdaCal", "closedloop": "AdaCal", "closed loop": "AdaCal"}
+    arms = [alias.get(a.strip().lower(), a.strip()) for a in (args.arms or "").split(",") if a.strip()]
+    known = [a for a, *_ in ARMS]
+    if [a for a in arms if a not in known]:
+        sys.exit(f"--arms must be among {known}")
+    langs = [l for l in (args.langs or "").split(",") if l]
+    runs = table_runs([m for m in args.models.split(",") if m], arms=arms, langs=langs)
     claims = os.path.join(ROOT, "outputs", "_rejudge_claims", slug)
     os.makedirs(claims, exist_ok=True)
     if args.dry_run:
         n = 0
         for d in runs:
-            k = len(unique_records(os.path.join(d, "generations.scored.jsonl")))
+            k = len(unique_records(d))
             n += k
             print(f"{os.path.relpath(d, ROOT)}  {k}")
         print(f"{len(runs)} runs, {n} generations")

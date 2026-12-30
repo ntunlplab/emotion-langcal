@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Appendix table tab:layerwise-rsa: median cross-language RSA over the 91 language pairs at
+"""Table 21 (App. F.4): median cross-language RSA over the 91 language pairs at
 the target layer, at the layer where it peaks, and over all layers at relative depth >= 0.3,
 for the ten reader models. Replaces the former Figure rq1-layerwise-rsa.
 

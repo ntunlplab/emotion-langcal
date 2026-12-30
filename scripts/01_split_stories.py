@@ -1,13 +1,19 @@
 #!/usr/bin/env python
-"""Split row-based story JSONL into train/valid by topic within each emotion.
+"""Split row-based story JSONL into a topic-disjoint train/valid partition.
 
-Stories are now model-agnostic (one shared file per language), so this script
-no longer takes --family/--scale/--variant — only --language.
+Topics are ordered by sha256("<seed>:<topic>") and the first round(80%) go to
+train. The partition is computed once over all topics, so every emotion (and the
+neutral condition) uses the same train and valid topics.
 
-Inputs / outputs (defaults):
-    outputs/<lang>/stories/stories.jsonl
-    outputs/<lang>/stories/train_stories.jsonl
-    outputs/<lang>/stories/valid_stories.jsonl
+Inputs / outputs (defaults; the tree follows EMOTION_OUTPUTS_DIR):
+    <tree>/<lang>/stories/stories.jsonl                    input (20 emotions, optionally + neutral)
+    <tree>/<lang>/stories/train_stories.jsonl              the 20 emotions only
+    <tree>/<lang>/stories/valid_stories.jsonl
+  only when the input contains neutral narratives (emotion == "neutral"):
+    <tree>/<lang>/stories/train_stories.with_neutral.jsonl the same split including neutral
+    <tree>/<lang>/stories/valid_stories.with_neutral.jsonl (input of the --tp pass of run_extract.sh)
+    <tree>/<lang>/stories/neutral_narratives.jsonl         all neutral narratives (input of
+                                                           scripts/rq1_rerun/01_extract_neutral_narratives.py)
 """
 from __future__ import annotations
 
@@ -17,7 +23,7 @@ import argparse
 import hashlib
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +37,8 @@ from src.common import (
 
 logger = logging.getLogger("scripts.01_split_stories")
 
+NEUTRAL_LABEL = "neutral"
+
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -39,6 +47,8 @@ def parse_args() -> argparse.Namespace:
                    help="Optional explicit stories.jsonl path. Defaults to outputs/<lang>/stories/stories.jsonl.")
     p.add_argument("--output_train", default=None)
     p.add_argument("--output_valid", default=None)
+    p.add_argument("--output_neutral", default=None,
+                   help="Neutral-narrative file. Defaults to neutral_narratives.jsonl next to --output_train.")
     p.add_argument("--train_ratio", type=float, default=0.8)
     p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
@@ -74,7 +84,7 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def split_topics_for_emotion(
+def split_topics(
     topics: list[str],
     *,
     train_ratio: float,
@@ -102,21 +112,25 @@ def split_rows(
     if not (0.0 < train_ratio < 1.0):
         raise ValueError("--train_ratio must be between 0 and 1.")
 
-    topics_by_emotion: dict[str, list[str]] = defaultdict(list)
+    topics_by_emotion: dict[str, set[str]] = defaultdict(set)
     for row in rows:
-        topics_by_emotion[str(row["emotion"])].append(str(row["topic"]))
-
-    split_by_emotion = {
-        emotion: split_topics_for_emotion(topics, train_ratio=train_ratio, seed=seed)
-        for emotion, topics in topics_by_emotion.items()
-    }
+        topics_by_emotion[str(row["emotion"])].add(str(row["topic"]))
+    all_topics = sorted(set().union(*topics_by_emotion.values())) if topics_by_emotion else []
+    for emotion, topics in sorted(topics_by_emotion.items()):
+        if len(topics) != len(all_topics):
+            logger.warning(
+                "Emotion '%s' covers %d of %d topics; the design is unbalanced.",
+                emotion, len(topics), len(all_topics),
+            )
+    # One partition for all labels: with per-label partitions, an emotion that
+    # misses a topic would shift the cut and could put a topic in train for some
+    # emotions and in valid for others.
+    train_topics, valid_topics = split_topics(all_topics, train_ratio=train_ratio, seed=seed)
 
     train_rows: list[dict[str, Any]] = []
     valid_rows: list[dict[str, Any]] = []
     for row in rows:
-        emotion = str(row["emotion"])
         topic = str(row["topic"])
-        train_topics, _valid_topics = split_by_emotion[emotion]
         out = dict(row)
         if topic in train_topics:
             out["split"] = "train"
@@ -126,10 +140,10 @@ def split_rows(
             valid_rows.append(out)
 
     stats: dict[str, dict[str, int]] = {}
-    for emotion, (train_topics, valid_topics) in split_by_emotion.items():
+    for emotion, topics in topics_by_emotion.items():
         stats[emotion] = {
-            "train_topics": len(train_topics),
-            "valid_topics": len(valid_topics),
+            "train_topics": len(topics & train_topics),
+            "valid_topics": len(topics & valid_topics),
             "train_rows": sum(1 for row in train_rows if str(row.get("emotion")) == emotion),
             "valid_rows": sum(1 for row in valid_rows if str(row.get("emotion")) == emotion),
         }
@@ -145,14 +159,43 @@ def main() -> None:
     output_train = Path(args.output_train) if args.output_train else story_split_path(args.language, "train")
     output_valid = Path(args.output_valid) if args.output_valid else story_split_path(args.language, "valid")
 
+    output_neutral = (Path(args.output_neutral) if args.output_neutral
+                      else output_train.with_name("neutral_narratives.jsonl"))
+
     rows = read_jsonl(input_path)
     train_rows, valid_rows, stats = split_rows(
         rows,
         train_ratio=float(args.train_ratio),
         seed=int(args.seed),
     )
-    write_jsonl(output_train, train_rows)
-    write_jsonl(output_valid, valid_rows)
+    is_neutral = lambda row: str(row["emotion"]) == NEUTRAL_LABEL  # noqa: E731
+    neutral_rows = [row for row in rows if is_neutral(row)]
+    # Emotion-only splits: the input of 02_extract_activations.py and the probes.
+    write_jsonl(output_train, [row for row in train_rows if not is_neutral(row)])
+    write_jsonl(output_valid, [row for row in valid_rows if not is_neutral(row)])
+    extra_outputs: dict[str, str] = {}
+    if neutral_rows:
+        with_neutral = {
+            "train": output_train.with_name(output_train.stem + ".with_neutral.jsonl"),
+            "valid": output_valid.with_name(output_valid.stem + ".with_neutral.jsonl"),
+        }
+        write_jsonl(with_neutral["train"], train_rows)
+        write_jsonl(with_neutral["valid"], valid_rows)
+        write_jsonl(output_neutral, neutral_rows)
+        per_topic = Counter(str(row["topic"]) for row in neutral_rows)
+        if len(set(per_topic.values())) > 1:
+            logger.warning("Neutral narratives per topic are not uniform: %s",
+                           sorted(set(per_topic.values())))
+        extra_outputs = {
+            "output_train_with_neutral": str(with_neutral["train"]),
+            "output_valid_with_neutral": str(with_neutral["valid"]),
+            "output_neutral": str(output_neutral),
+        }
+        logger.info("Wrote %d neutral narratives over %d topics to %s, and the split "
+                    "including them to %s / %s", len(neutral_rows), len(per_topic),
+                    output_neutral, with_neutral["train"], with_neutral["valid"])
+    else:
+        logger.info("No neutral narratives in %s; %s is left as it is.", input_path, output_neutral)
 
     meta_path = output_train.with_name("story_split.meta.json")
     metadata = {
@@ -160,19 +203,21 @@ def main() -> None:
         "input_jsonl": str(input_path),
         "output_train": str(output_train),
         "output_valid": str(output_valid),
+        **extra_outputs,
         "train_ratio": float(args.train_ratio),
         "seed": int(args.seed),
         "total_rows": len(rows),
-        "train_rows": len(train_rows),
-        "valid_rows": len(valid_rows),
+        "train_rows": sum(1 for row in train_rows if not is_neutral(row)),
+        "valid_rows": sum(1 for row in valid_rows if not is_neutral(row)),
+        "neutral_rows": len(neutral_rows),
         "per_emotion": stats,
     }
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f, ensure_ascii=False, indent=2)
 
     logger.info("Read %d story rows from %s", len(rows), input_path)
-    logger.info("Wrote %d train rows to %s", len(train_rows), output_train)
-    logger.info("Wrote %d valid rows to %s", len(valid_rows), output_valid)
+    logger.info("Wrote %d train rows to %s", metadata["train_rows"], output_train)
+    logger.info("Wrote %d valid rows to %s", metadata["valid_rows"], output_valid)
     logger.info("Wrote split metadata to %s", meta_path)
 
 

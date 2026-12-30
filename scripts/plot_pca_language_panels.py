@@ -6,7 +6,7 @@ Default outputs:
     figures/within-pca-grid-{model_tag}.pdf
 
 With ``--compact-pages``, the ten paper models are arranged across multi-model
-appendix figures (default 4/3/3 models; the paper uses
+appendix figures (default 4/3/3 models; the paper's Figs. 13-14 use
 ``--page-model-counts 5 5 --row-height 0.8``) and written to:
     figures/within-pca-grid-all-models-{1,2,3}.png
     figures/within-pca-grid-all-models-{1,2,3}.pdf

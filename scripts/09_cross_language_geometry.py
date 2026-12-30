@@ -462,7 +462,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--languages",
         default=",".join(SUPPORTED_LANGUAGES),
-        help="Comma-separated language codes (default: en,zh,ko)",
+        help="Comma-separated language codes (default: all 14 supported languages)",
     )
     p.add_argument(
         "--emotions",

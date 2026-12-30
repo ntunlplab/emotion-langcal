@@ -1,9 +1,8 @@
 #!/usr/bin/env python
 """Prong B follow-up: layer-fair, domain-centered probe transfer scan.
 
-The first pass (15_human_transfer.py) evaluated at the SYNTHETIC report layers,
-which is unfair to human text (e.g. gemma-4-12B decodes human text only in
-early layers). This script:
+Evaluating at the synthetic report layers is unfair to human text, whose
+decodable band can sit at other depths. This script (Table 14):
 
   1. scans a coarse layer grid for probe macro-F1 in the directions
      human->human and gemma->human, under both center=none and
@@ -15,7 +14,8 @@ early layers). This script:
      both centerings, full optimizer budget.
 
 Usage:
-    python scripts/15b_human_probe_scan.py --datasets ed --tags gemma-4-E4B-it gemma-4-12B-it
+    python scripts/15b_human_probe_scan.py --tree_suffix _skip1      # Table 14 (Ministral-3 14B)
+    python scripts/15b_human_probe_scan.py --datasets ed --tags gemma-4-E4B-it
 """
 
 import argparse
@@ -35,7 +35,6 @@ SOURCE_TREES = {"gemma": "outputs", "gpt": "outputs_gpt"}
 DEFAULT_TAGS = [
     "gemma-4-E2B-it",
     "gemma-4-E4B-it",
-    "gemma-4-12B-it",
     "Ministral-3-14B-Instruct-2512-BF16",
 ]
 
@@ -141,6 +140,9 @@ def main() -> None:
                         print(f"  final[{c}] {tr_src}->{te_src} @L{L_star}: {f1:.3f}")
                 final_rows.append(row)
 
+    if not final_rows:
+        raise SystemExit("no human activations found for the requested datasets and tags; run "
+                         "scripts/c1_brighter/run_human_extract_skip1.sh first")
     with open(out_dir / "probe_scan.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(scan_rows[0].keys()))
         w.writeheader(); w.writerows(scan_rows)

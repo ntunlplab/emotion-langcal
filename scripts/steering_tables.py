@@ -7,7 +7,8 @@ model with the four follow-up arms under analysis/<model_tag>/:
     Raw      tp_raw_nr_L<TL>_sem200_<lang>             alpha 0.1
     Rotated  tp_proc20_nr_L<TL>_sem200_<lang>          alpha 0.1
     LangCal  ec_raw_nr_L<TL>_sem200_<lang>             alpha 0.1   (centered direction)
-    AdaCal   ec_raw_sp_both*gain1_2*_<lang>            gain 2.0    (setpoint controller)
+    Closed loop  ec_raw_sp_both*gain1_2*_<lang>        gain 2.0    (setpoint controller;
+                                                                 internal arm key AdaCal)
 
 Scoring follows ci_report.py so the Ministral numbers reproduce the published table:
 a steered generation is a hit when the judge's dominant emotion equals the injected
@@ -58,6 +59,8 @@ ARMS = [
 # LangCal, the method the steering section is about, is the last row / column.
 TEX_ORDER = ["Raw", "Rotated", "AdaCal", "LangCal"]
 TEX_NAME = {"Raw": "Raw", "Rotated": "Rotated", "AdaCal": "Closed loop", "LangCal": r"\textsc{LangCal} (Ours)"}
+# Names printed in the markdown output. "AdaCal" is only the internal key of the closed loop.
+DISPLAY = {"Raw": "Raw", "Rotated": "Rotated", "LangCal": "LangCal", "AdaCal": "Closed loop"}
 PRETTY = {
     "Ministral-3-14B-Instruct-2512-BF16": "Ministral-3 14B",
     "Qwen3-8B": "Qwen-3 8B",
@@ -77,8 +80,11 @@ def find_runs(model_dir):
             if m and m.group(m.lastindex) in LANGS:
                 lang = m.group(m.lastindex)
                 if lang in runs[arm]:
-                    sys.exit(f"!! two {arm} runs for {lang} in {model_dir}: "
-                             f"{prefixes[arm]} and {m.group(1)}")
+                    sys.exit(f"!! two {DISPLAY[arm]} runs for {lang} in {model_dir}:\n"
+                             f"   {os.path.basename(runs[arm][lang])}\n   {os.path.basename(d)}\n"
+                             f"   Both run-tag spellings are accepted, but only one run per arm and "
+                             f"language can enter the tables; move the other directory out of "
+                             f"{model_dir}.")
                 runs[arm][lang] = d
                 prefixes[arm] = m.group(1)
     return runs, prefixes
@@ -101,7 +107,10 @@ JUDGED = "judged.jsonl"
 def load_run(run_dir, alpha):
     """Per-language aggregates for one run, or None with a reason if not judged."""
     jp = os.path.join(run_dir, JUDGED)
+    # generations.scored.jsonl, or generations.jsonl when only that exists (released dataset)
     gp = os.path.join(run_dir, "generations.scored.jsonl")
+    if not os.path.exists(gp):
+        gp = os.path.join(run_dir, "generations.jsonl")
     if not os.path.exists(jp):
         return None, f"no {JUDGED}"
     rows = read_jsonl(jp)
@@ -188,11 +197,11 @@ def build(tag, exclude, gate=0.0):
         for lang in LANGS:
             d = runs.get(arm, {}).get(lang)
             if d is None:
-                problems.append(f"{arm}/{lang}: no run")
+                problems.append(f"{DISPLAY[arm]}/{lang}: no run")
                 continue
             res, why = load_run(d, alpha)
             if res is None:
-                problems.append(f"{arm}/{lang}: {why}")
+                problems.append(f"{DISPLAY[arm]}/{lang}: {why}")
             else:
                 data[(arm, lang)] = res
     # Baseline language validity per language, pooled over whichever arms are judged.
@@ -307,7 +316,7 @@ def markdown(t):
     langs, data = t["langs"], t["data"]
     base = {l: mean([data[(a, l)]["baseline"] for a, *_ in ARMS]) for l in langs}
     out = [f"## {PRETTY.get(t['tag'], t['tag'])} (`{t['tag']}`, {JUDGED})", ""]
-    out.append("Run tags: " + ", ".join(f"{a}=`{t['prefixes'].get(a, '?')}`" for a, *_ in ARMS))
+    out.append("Run tags: " + ", ".join(f"{DISPLAY[a]}=`{t['prefixes'].get(a, '?')}`" for a, *_ in ARMS))
     out.append(f"Languages in means ({len(langs)}): {' '.join(langs)}")
     out.append(f"Baseline language validity (gate {t['gate']:.2f}): "
                + ", ".join(f"{l} {v:.2f}" for l, v in t["base_lok"].items() if v is not None))
@@ -328,13 +337,13 @@ def markdown(t):
             d = ""
             if cond == "cross":
                 d = f"{mean([data[(arm, l)]['cross'] - base[l] for l in langs]) * 100:+.1f}"
-            out.append(f"| {arm if cond == 'same' else ''} | {cond} | "
+            out.append(f"| {DISPLAY[arm] if cond == 'same' else ''} | {cond} | "
                        + " | ".join(pct(v) for v in vals) + f" | {mean(vals) * 100:.1f} | {d} |")
     out += ["", "| Arm | negated | fluency (cross) | lang_ok (cross) | judge unparsed |",
             "|---|---|---|---|---|"]
     for arm, *_ in ARMS:
         g = lambda k: mean([data[(arm, l)][k] for l in langs])
-        out.append(f"| {arm} | {f2(g('negated'), 3)} | {f2(g('fluency'))} | {f2(g('lang_ok'))} | "
+        out.append(f"| {DISPLAY[arm]} | {f2(g('negated'), 3)} | {f2(g('fluency'))} | {f2(g('lang_ok'))} | "
                    f"{g('unparsed') * 100:.2f}% |")
     for lg in t["gated"]:
         out += ["", f"{lg} (gated out, baseline language validity {t['gated'][lg]:.2f}):", "",
@@ -342,7 +351,7 @@ def markdown(t):
         for arm, *_ in ARMS:
             r = data.get((arm, lg))
             if r:
-                out.append(f"| {arm} | {pct(r['baseline'])} | {pct(r['same'])} | {pct(r['cross'])} | "
+                out.append(f"| {DISPLAY[arm]} | {pct(r['baseline'])} | {pct(r['same'])} | {pct(r['cross'])} | "
                            f"{f2(r['lang_ok'])} | {f2(r['fluency'])} |")
     return "\n".join(out)
 

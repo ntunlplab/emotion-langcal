@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Judge steering generations with a self-hosted gpt-oss-120b (vLLM, OpenAI-compatible API).
+"""Judge steering generations with gpt-oss-120b on an OpenAI-compatible endpoint.
+
+Written for a self-hosted vLLM server; a hosted endpoint works too: pass its URL with
+--base_url and put its key in the variable named by --api_key_env (default NVAPI_KEY;
+without it the request carries "Bearer EMPTY", which a local vLLM server accepts).
 
 Shipped inside a judge bundle (see README.md next to this file). Reproduces the
 request the original pipeline sent to NVIDIA NIM, field for field:
@@ -15,6 +19,7 @@ sent -- the original requests did not send one either.
     python judge_gptoss.py --inputs calibration --out results_calibration
     python judge_gptoss.py --inputs inputs --out results \
         --base_url http://localhost:8000/v1,http://localhost:8001/v1   # one server per GPU
+    NVAPI_KEY=... python judge_gptoss.py --inputs inputs --out results --base_url https://<host>/v1
 
 Resumable: rows already in results/<run_id>.judged.jsonl with a verdict are skipped.
 Rows whose verdict failed (HTTP error or unparseable reply) are retried in up to
@@ -57,7 +62,8 @@ def read_jsonl(path):
 
 
 class Judge:
-    def __init__(self, base_urls, model, max_tokens, timeout, max_retries):
+    def __init__(self, base_urls, model, max_tokens, timeout, max_retries, api_key="EMPTY"):
+        self.api_key = api_key
         self.urls = itertools.cycle([u.rstrip("/") + "/chat/completions" for u in base_urls])
         self.lock = threading.Lock()
         self.model, self.max_tokens = model, max_tokens
@@ -68,7 +74,7 @@ class Judge:
         if not hasattr(self.local, "s"):
             self.local.s = requests.Session()
             self.local.s.headers.update({"Content-Type": "application/json",
-                                         "Authorization": "Bearer EMPTY"})
+                                         "Authorization": f"Bearer {self.api_key}"})
         return self.local.s
 
     def __call__(self, rec):
@@ -145,6 +151,8 @@ def main():
     ap.add_argument("--out", required=True, help="directory for <run_id>.judged.jsonl")
     ap.add_argument("--base_url", default="http://localhost:8000/v1",
                     help="comma-separated OpenAI-compatible endpoints, requests round-robin")
+    ap.add_argument("--api_key_env", default="NVAPI_KEY",
+                    help="environment variable holding the endpoint's API key (unset: 'EMPTY', for vLLM)")
     ap.add_argument("--model", default="openai/gpt-oss-120b",
                     help="served model name (must be the model the server was started with)")
     ap.add_argument("--concurrency", type=int, default=64, help="in-flight requests in total")
@@ -156,7 +164,8 @@ def main():
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
-    judge = Judge(args.base_url.split(","), args.model, args.max_tokens, args.timeout, args.max_retries)
+    judge = Judge(args.base_url.split(","), args.model, args.max_tokens, args.timeout, args.max_retries,
+                  api_key=os.environ.get(args.api_key_env) or "EMPTY")
     files = sorted(f for f in os.listdir(args.inputs) if f.endswith(".jsonl"))
     if args.only:
         keep = set(args.only.split(","))

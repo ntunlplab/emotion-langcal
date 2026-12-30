@@ -19,7 +19,14 @@ the head (top4_*) or four random emotions (rtop4_*); Zipf with exponent 0.5 / 1 
 over a random emotion order; 80% negative-valence; 80% positive-valence; one emotion at 50%. Reported: median over
 cross-language pairs of the per-pair median macro-F1 over layers, averaged over repeats.
 
-    python scripts/calibration/calibration_shift_sweep.py
+Training (probe) languages default to the 13 of the paper's Table 12 (all but Pashto, whose
+probes were added to the probing run later); every one of the 14 languages is a test language,
+so the table is the median over 13 x 13 = 169 pairs. --train_languages all uses all 14
+(182 pairs), which shifts every value by up to about 0.03.
+
+    python scripts/calibration/calibration_shift_sweep.py                   # Table 12
+    # two experience-sampling distributions, not reported in the paper
+    python scripts/calibration/calibration_shift_sweep.py --dists uniform,everyday_direct,everyday_near --tag _everyday
 """
 from __future__ import annotations
 
@@ -33,7 +40,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_robustness import LANGS, load_probe, macro_f1  # noqa: E402
+from calibration_robustness import LANGS, PAPER_TRAIN_LANGS, load_probe, macro_f1, resolve_train_langs  # noqa: E402
 from src.emotion_metadata import EMOTION_METADATA  # noqa: E402
 from src.probing import load_split_data  # noqa: E402
 
@@ -97,13 +104,17 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--dists", default=None, help="comma list; default = all")
     ap.add_argument("--tag", default="", help="suffix for the output json")
+    ap.add_argument("--train_languages", default=",".join(PAPER_TRAIN_LANGS),
+                    help="probe languages, comma list or 'all' (default: the 13 of Table 12, no ps)")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
     pdir = ROOT / "outputs" / "cross_language" / a.model / "probing"  # run_probing.sh output
-    train_langs = json.load(open(pdir / "run_config.json"))["languages"]
+    train_langs = resolve_train_langs(pdir, a.train_languages)
     layers = [int(x) for x in a.layers.split(",")]
+    # Table 12 was drawn with this list (the random draws depend on its order); the two
+    # "everyday" distributions are not in the paper and are run separately (see the docstring).
     dists = ["uniform", "top4_50", "top4_70", "top4_90", "rtop4_50", "rtop4_70", "rtop4_90",
-             "zipf_0.5", "zipf_1", "zipf_1.5", "neg80", "pos80", "one50", "everyday_direct", "everyday_near"]
+             "zipf_0.5", "zipf_1", "zipf_1.5", "neg80", "pos80", "one50"]
     if a.dists:
         dists = a.dists.split(",")
 

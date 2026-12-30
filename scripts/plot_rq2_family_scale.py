@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Paper appendix figure `fig:family-scale`: median cross-language macro-F1 (over the 182
+"""Fig. 12 (App. G): median cross-language macro-F1 (over the 182
 train != test pairs) against relative depth, one panel per model family, line style for
 scale and colour for direct transfer vs LangCal.
 

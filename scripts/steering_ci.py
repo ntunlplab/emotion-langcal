@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paper Table 21 (`tab:steering-ci`): paired differences in steering hit rate over each
+"""Paper Table 26 (`tab:steering-ci`, Appendix I): paired differences in steering hit rate over each
 model's gated targets, with 95% bootstrap intervals.
 
 A row is a hit when the judge's dominant emotion is the steered one (an unparsed verdict

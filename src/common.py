@@ -413,6 +413,14 @@ def safe_save_array_to_nfs(
     )
 
     # ---- 2. copy with retries ----
+    # A file already at the target comes from an earlier run, not from a failed
+    # attempt of this call. rsync --append-verify skips a destination that is at
+    # least as long as the source, so a stale array of the same shape would
+    # survive the copy and pass every check below. Remove it first; the resume
+    # logic then only ever continues partial copies made by this call.
+    if target_path.exists():
+        log.info("Replacing existing %s", target_path)
+        target_path.unlink()
     last_err: Exception | None = None
     keep_stage = False
     try:

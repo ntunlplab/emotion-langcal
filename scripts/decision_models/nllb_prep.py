@@ -3,8 +3,10 @@
 
 Two questions:
   stories  Is Yoruba's low annotator AUROC a property of the stories or of the annotators'
-           Yoruba? The sampled stories of sw, ps, yo (and zh as a high-resource control) are
-           translated to English and re-labelled by the same four decision models. If the
+           Yoruba? The sampled Gemma-4 stories of sw, ps, yo (and zh as a high-resource
+           control), 1,050 per language, are translated to English and re-labelled by the
+           same four decision models (--story_runs stories_full,stories_gpt adds the
+           GPT-OSS sample). If the
            English version scores clearly higher, the annotators' reading of the language was
            the bottleneck; if not, the stories themselves carry less recoverable emotion.
   prompts  The translated prompt material had no native-speaker review. Topics, story
@@ -15,9 +17,16 @@ Two questions:
     [GPU]     nllb_translate.py units.jsonl -> translations.jsonl
     assemble  (here)   -> glide_runs/stories_nllb/requests.jsonl (annotator input)
                           analysis/robustness/nllb_backtranslation.md (prompt chrF)
+    [GPU]     glide_validate.py run on stories_nllb/requests.jsonl, one
+              results_<annotator>.jsonl per decision model
+    compare   (here)   -> analysis/robustness/nllb_stories.md: macro AUROC over the 20
+                          emotions per annotator, original language -> English translation
 
     python scripts/decision_models/nllb_prep.py prepare
     python scripts/decision_models/nllb_prep.py assemble
+    python scripts/decision_models/nllb_prep.py compare
+
+prepare, assemble and compare must be given the same --story_runs.
 """
 from __future__ import annotations
 
@@ -32,13 +41,13 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "glide_runs/nllb"
 NLLB = {"en": "eng_Latn", "zh": "zho_Hant", "ko": "kor_Hang", "ja": "jpn_Jpan", "fr": "fra_Latn",
         "de": "deu_Latn", "pt": "por_Latn", "es": "spa_Latn", "ar": "arb_Arab", "it": "ita_Latn",
         "nl": "nld_Latn", "sw": "swh_Latn", "yo": "yor_Latn", "ps": "pbt_Arab"}
 STORY_LANGS = ["sw", "ps", "yo", "zh"]
 PROMPT_LANGS = [l for l in NLLB if l != "en"]
-STORY_RUNS = {"stories_full": "gemma", "stories_gpt": "gptoss"}
+# request folder (glide_validate.py prepare-stories output) -> generator label
+STORY_RUNS = {"stories_full": "Gemma", "stories_gpt": "GPT-OSS"}
 
 _SPLIT = re.compile(r"(?<=[.!?;؟۔])\s+|(?<=[。！？；])")
 
@@ -78,11 +87,20 @@ def prompt_material():
     return rows
 
 
+def story_runs(a):
+    runs = [x for x in a.story_runs.split(",") if x]
+    bad = [x for x in runs if x not in STORY_RUNS]
+    if bad:
+        sys.exit(f"!! unknown --story_runs {bad}; choose from {list(STORY_RUNS)}")
+    return runs
+
+
 def prepare(a):
+    OUT = a.runs / "nllb"
     OUT.mkdir(parents=True, exist_ok=True)
     units, n_story = [], 0
-    for run, gen in STORY_RUNS.items():
-        for r in read_jsonl(ROOT / f"glide_runs/{run}/requests.jsonl"):
+    for run in story_runs(a):
+        for r in read_jsonl(a.runs / run / "requests.jsonl"):
             if r["lang"] not in STORY_LANGS:
                 continue
             n_story += 1
@@ -105,19 +123,19 @@ def chrf(hyp, ref):
 
 
 def assemble(a):
-    tr = {r["id"]: r["en"] for r in read_jsonl(OUT / "translations.jsonl")}
+    tr = {r["id"]: r["en"] for r in read_jsonl(a.runs / "nllb" / "translations.jsonl")}
     # ---- stories -> annotator requests
     parts = defaultdict(dict)
     for k, v in tr.items():
         if k.startswith("S|"):
             _, sid, n = k.split("|")
             parts[sid][int(n)] = v
-    out_dir = ROOT / "glide_runs/stories_nllb"
+    out_dir = a.runs / "stories_nllb"
     out_dir.mkdir(parents=True, exist_ok=True)
     n = 0
     with open(out_dir / "requests.jsonl", "w", encoding="utf-8") as f:
-        for run in STORY_RUNS:
-            for r in read_jsonl(ROOT / f"glide_runs/{run}/requests.jsonl"):
+        for run in story_runs(a):
+            for r in read_jsonl(a.runs / run / "requests.jsonl"):
                 if r["lang"] not in STORY_LANGS:
                     continue
                 p = parts.get(r["id"])
@@ -148,18 +166,64 @@ def assemble(a):
         g = lambda k, f=st.median: f(res[(l, k)]) if res.get((l, k)) else float("nan")
         md.append(f"| {l} | {g('topic'):.1f} | {g('opening'):.1f} | {g('instruction'):.1f} | "
                   f"{g('emotion_word', st.mean):.0%} |")
-    rep = ROOT / "analysis/robustness/nllb_backtranslation.md"
-    rep.write_text("\n".join(md) + "\n")
+    rep = a.report_dir / "nllb_backtranslation.md"
+    rep.parent.mkdir(parents=True, exist_ok=True)
+    rep.write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md)); print("->", rep)
 
 
+def compare(a):
+    """Macro AUROC before and after translation, per generator, language and annotator.
+    Same metric as compare_annotators.py (emotional stories only, one-vs-rest on
+    P(emotion)); "before" is the annotator's result on the same sampled stories."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import compare_annotators as C
+    after = C.collect(str(a.runs / "stories_nllb"))
+    if not after:
+        sys.exit(f"!! no results_<annotator>.jsonl in {a.runs / 'stories_nllb'}")
+    annots = C.ordered(after)
+    md = ["# Low-resource stories translated to English (NLLB-200 3.3B), re-labelled by the same annotators", "",
+          "Macro AUROC over the 20 emotions, original language -> English translation. "
+          "zh is the high-resource control for translation loss.", "",
+          "| generator | lang | " + " | ".join(C.ANNOT_LABEL.get(x, x) for x in annots) + " |",
+          "|---|---|" + "---|" * len(annots)]
+    for run in story_runs(a):
+        before = C.collect(str(a.runs / run))
+        for l in STORY_LANGS:
+            cells = []
+            for x in annots:
+                aft = [r for r in after[x] if r["id"].startswith("nllb::")
+                       and r["id"][len("nllb::"):].split("::")[0] == ("story" if run == "stories_full" else "story-gptoss")
+                       and r["lang"] == l]
+                ids = {r["id"][len("nllb::"):] for r in aft}
+                bef = [r for r in before.get(x, []) if r["id"] in ids]
+                mb = C.story_metrics(bef).get(l, {}).get("auroc") if bef else None
+                ma = C.story_metrics(aft).get(l, {}).get("auroc") if aft else None
+                cells.append(f"{C.fmt(mb, 2)}→{C.fmt(ma, 2)}")
+            md.append(f"| {STORY_RUNS[run]} | {l} | " + " | ".join(cells) + " |")
+    out = a.out or a.report_dir / "nllb_stories.md"
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(md) + "\n", encoding="utf-8")
+    print("\n".join(md)); print("->", out)
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--runs", type=Path, default=ROOT / "glide_runs",
+                        help="glide_runs folder with the prepare-stories request and result files")
+    common.add_argument("--report_dir", type=Path, default=ROOT / "analysis" / "robustness")
+    common.add_argument("--story_runs", default="stories_full",
+                        help="comma list of request folders to translate: stories_full (Gemma-4, the "
+                             "paper's 1,050 per language) and/or stories_gpt (GPT-OSS)")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("prepare")
-    sub.add_parser("assemble")
+    sub.add_parser("prepare", parents=[common])
+    sub.add_parser("assemble", parents=[common])
+    p = sub.add_parser("compare", parents=[common])
+    p.add_argument("--out", default=None, help="default <report_dir>/nllb_stories.md")
     a = ap.parse_args()
-    {"prepare": prepare, "assemble": assemble}[a.cmd](a)
+    {"prepare": prepare, "assemble": assemble, "compare": compare}[a.cmd](a)
 
 
 if __name__ == "__main__":

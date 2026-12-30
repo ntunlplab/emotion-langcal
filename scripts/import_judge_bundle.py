@@ -3,8 +3,8 @@
 
 Counterpart of scripts/pack_judge_bundle.py. Point it at the unpacked results that
 came back from the H100 machine (a directory holding results/ and manifest.json).
-For every run in the manifest it checks that each generation has exactly one verdict,
-then writes judged.jsonl in the run directory -- the file 07_steering_causal.py and
+For every run in the manifest it checks that each generation has exactly one verdict
+(rows still without one stay null and are retried by the next bundle), then writes judged.jsonl in the run directory -- the file 07_steering_causal.py and
 scripts/steering_tables.py read -- after moving any partial NIM-era judged.jsonl to
 judged.jsonl.nim_partial.bak. A judge_provenance.json records where the verdicts came
 from, so these runs stay distinguishable from the NIM-judged ones.
@@ -49,7 +49,8 @@ def main():
         if not os.path.exists(rp):
             problems.append(f"{rid}: no results file")
             continue
-        gens = {_gen_key(r) for r in unique_records(os.path.join(rdir, "generations.scored.jsonl"))}
+        # generations.scored.jsonl, or generations.jsonl when only that exists (released dataset)
+        gens = {_gen_key(r) for r in unique_records(rdir)}
         rows, seen = [], set()
         for r in read_jsonl(rp):
             k = _gen_key(r)

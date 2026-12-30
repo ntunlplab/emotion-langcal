@@ -25,9 +25,15 @@ Backward-compatible modes:
                                 / ids.json / metadata.json (no split tag).
 
 Usage:
-    python scripts/02_extract_activations.py --family llama --scale small --variant instruct
-    python scripts/02_extract_activations.py --family qwen  --scale medium --variant instruct --story_split both
-    python scripts/02_extract_activations.py --family llama --scale medium --variant instruct --story_split train
+    python scripts/02_extract_activations.py --family ministral --scale large --variant instruct --language en
+    python scripts/02_extract_activations.py --family qwen --scale medium --variant instruct --story_split both
+    python scripts/02_extract_activations.py --family qwen3 --scale 8b --variant instruct --story_split train
+
+Rows labelled "neutral" are dropped from the story files unless --keep_neutral is
+given; the topic-matched neutral narratives are extracted separately by
+scripts/rq1_rerun/01_extract_neutral_narratives.py. neutral.npy holds the fixed
+neutral sentences of data/neutral_prompts*.txt, used only by 03_compute_vectors.py
+and the human-text baselines.
 """
 from __future__ import annotations
 
@@ -69,7 +75,7 @@ STORY_SPLIT_CHOICES = ["train", "valid", "both", "all"]
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--family", default="llama", choices=get_model_families())
+    p.add_argument("--family", required=True, choices=get_model_families())
     p.add_argument("--scale", required=True)
     p.add_argument("--variant", required=True)
     p.add_argument("--limit_per_emotion", type=int, default=None,
@@ -89,6 +95,10 @@ def parse_args() -> argparse.Namespace:
                    help="Override language skip_first_n_tokens for story activations.")
     p.add_argument("--neutral_skip_tokens", type=int, default=None,
                    help="Override language neutral_skip_tokens for neutral activations.")
+    p.add_argument("--keep_neutral", action="store_true",
+                   help=("Keep story rows labelled 'neutral'. By default they are dropped with a "
+                         "warning: the emotional activations hold the 20 emotions only, and the "
+                         "neutral narratives are extracted by scripts/rq1_rerun/01_extract_neutral_narratives.py."))
     p.add_argument("--skip_neutral", action="store_true",
                    help="Skip neutral activation extraction (e.g. when re-extracting only one split).")
     p.add_argument(
@@ -140,16 +150,21 @@ def load_story_rows(path: Path) -> list[dict]:
 
 def flatten_stories(
     story_rows: list[dict], limit_per_emotion: int | None,
+    drop_labels: tuple[str, ...] = (),
 ) -> Tuple[List[str], List[str], List[str]]:
     """Return (texts, labels, ids) aligned to the surviving rows."""
     texts: List[str] = []
     labels: List[str] = []
     ids: List[str] = []
     counts: dict[str, int] = {}
+    dropped: dict[str, int] = {}
     for index, row in enumerate(story_rows):
         emotion = str(row.get("emotion", ""))
         text = row.get("text")
         if not emotion or not isinstance(text, str):
+            continue
+        if emotion in drop_labels:
+            dropped[emotion] = dropped.get(emotion, 0) + 1
             continue
         if limit_per_emotion is not None and counts.get(emotion, 0) >= limit_per_emotion:
             continue
@@ -157,6 +172,11 @@ def flatten_stories(
         labels.append(emotion)
         ids.append(str(row.get("id") or f"{emotion}_{index:06d}"))
         counts[emotion] = counts.get(emotion, 0) + 1
+    for label, n in dropped.items():
+        logger.warning(
+            "Dropped %d '%s' rows from the story file (pass --keep_neutral to keep them).",
+            n, label,
+        )
     return texts, labels, ids
 
 
@@ -217,6 +237,7 @@ def extract_and_save_split(
     out_dir: Path,
     limit_per_emotion: int | None,
     base_metadata: dict,
+    drop_labels: tuple[str, ...] = (),
 ) -> tuple[Path, int]:
     """Run extraction for one split (or unsplit 'all') and write artifacts.
 
@@ -224,7 +245,7 @@ def extract_and_save_split(
     Returns (activations_path, n_rows).
     """
     story_rows = load_story_rows(stories_file)
-    texts, labels, ids = flatten_stories(story_rows, limit_per_emotion)
+    texts, labels, ids = flatten_stories(story_rows, limit_per_emotion, drop_labels)
     label_summary = ", ".join(
         f"{emotion}={labels.count(emotion)}" for emotion in sorted(set(labels))
     )
@@ -419,6 +440,7 @@ def main() -> None:
             out_dir=out_dir,
             limit_per_emotion=args.limit_per_emotion,
             base_metadata=base_metadata,
+            drop_labels=() if args.keep_neutral else ("neutral",),
         )
 
 

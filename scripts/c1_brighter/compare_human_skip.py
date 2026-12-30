@@ -9,10 +9,12 @@ null = 95th percentile of mismatched-emotion cosines; NN = emotions whose neares
 counterpart is themselves; RSA = Spearman between the two sets' pairwise distances.
 Restricted to the emotions the human set covers.
 
-This recomputes those numbers for the original trees (skip 0) and the re-extracted ones
-(outputs_human_*_skip1), and puts the probe results of 15b_human_probe_scan.py side by side.
+This recomputes those numbers for the original trees (skip 0, when present) and the
+re-extracted ones (outputs_human_*_skip1, Table 13 bottom), and puts the probe results of
+15b_human_probe_scan.py side by side, so run it after 15b:
 
-    python scripts/c1_brighter/compare_human_skip.py
+    python scripts/15b_human_probe_scan.py --tree_suffix _skip1     # Table 14
+    python scripts/c1_brighter/compare_human_skip.py                # Table 13 bottom
 """
 import os
 import pickle
@@ -22,7 +24,7 @@ import pandas as pd
 from scipy.stats import rankdata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-MODELS = ["Ministral-3-14B-Instruct-2512-BF16", "gemma-4-12B-it", "gemma-4-E4B-it", "gemma-4-E2B-it"]
+MODELS = ["Ministral-3-14B-Instruct-2512-BF16", "gemma-4-E4B-it", "gemma-4-E2B-it"]
 OUT = os.path.join(ROOT, "outputs", "cross_generator", "en", "human_skip1")
 
 
@@ -66,18 +68,21 @@ def main():
     g.to_csv(os.path.join(OUT, "geometry_skip0_vs_skip1.csv"), index=False)
     print("## Geometry: human vs synthetic (gemma-generated) directions\n")
     print(g.round(3).to_string(index=False))
-    p0 = os.path.join(ROOT, "outputs", "cross_generator", "en", "human", "probe_final_fair.csv")
-    p1 = os.path.join(OUT, "probe_final_fair.csv")
-    if os.path.exists(p0) and os.path.exists(p1):
-        cols = ["dataset", "model", "center", "chance", "human_to_human", "gemma_to_human", "gpt_to_human",
-                "human_to_gemma", "human_to_gpt"]
-        a = pd.read_csv(p0)[cols].assign(pool="skip0")
-        b = pd.read_csv(p1)[cols].assign(pool="skip1")
-        m = pd.concat([a, b]).sort_values(["dataset", "model", "center", "pool"])
+    cols = ["dataset", "model", "center", "chance", "human_to_human", "gemma_to_human", "gpt_to_human",
+            "human_to_gemma", "human_to_gpt"]
+    parts = []
+    for pool, sub, cmd in (("skip1", "human_skip1", "python scripts/15b_human_probe_scan.py --tree_suffix _skip1"),
+                           ("skip0", "human", "python scripts/15b_human_probe_scan.py   (first-token-included trees)")):
+        path = os.path.join(ROOT, "outputs", "cross_generator", "en", sub, "probe_final_fair.csv")
+        if os.path.exists(path):
+            parts.append(pd.read_csv(path)[cols].assign(pool=pool))
+        else:
+            print(f"\n[probes, {pool}] {os.path.relpath(path, ROOT)} not found; it is written by\n    {cmd}")
+    if parts:
+        m = pd.concat(parts).sort_values(["dataset", "model", "center", "pool"])
         m.to_csv(os.path.join(OUT, "probe_skip0_vs_skip1.csv"), index=False)
         print("\n## Probes (15b, fair layer): macro-F1\n")
         print(m.round(3).to_string(index=False))
-
 
 if __name__ == "__main__":
     main()

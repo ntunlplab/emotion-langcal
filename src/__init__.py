@@ -26,11 +26,11 @@ OUTPUTS_DIR = _resolve_outputs_dir()
 
 
 def _resolve_analysis_dir() -> Path:
-    # Follow-up result tables/plots (src.analysis_utils and scripts/followup/)
+    # Steering result tables/plots (src.analysis_utils and scripts/followup/)
     # must stay with the stimulus tree they were computed from, otherwise runs on
-    # outputs/ and outputs_followup/ write to the same analysis/<model_tag>/ dirs.
+    # two trees write to the same analysis/<model_tag>/ dirs.
     # EMOTION_ANALYSIS_DIR wins if set; else a side tree named outputs<X> maps to
-    # analysis<X> (outputs_followup -> analysis_followup); else analysis/.
+    # analysis<X> (e.g. outputs_gpt -> analysis_gpt); else analysis/.
     env = os.environ.get("EMOTION_ANALYSIS_DIR")
     if env:
         p = Path(env).expanduser()

@@ -470,6 +470,29 @@ def _gen_key(rec: dict) -> tuple:
             rec["condition"], float(rec["alpha"]), int(rec.get("dir_idx", 0)))
 
 
+SCORED_NAME = "generations.scored.jsonl"
+GENERATIONS_NAME = "generations.jsonl"
+
+
+def generation_rows_path(run_dir) -> Optional[Path]:
+    """The file holding a run's generations: generations.scored.jsonl (written by 07
+    once generation and probe re-scoring finish) or, when that is absent,
+    generations.jsonl. The released dataset ships only the latter; it carries every
+    field the judge needs (target, prompt_idx, emotion, condition, alpha, dir_idx,
+    text) but no probe scores. None if neither exists."""
+    run_dir = Path(run_dir)
+    for name in (SCORED_NAME, GENERATIONS_NAME):
+        p = run_dir / name
+        if p.exists():
+            return p
+    return None
+
+
+def read_jsonl(path) -> List[dict]:
+    # split("\n"), not splitlines(): generations can contain U+2028/U+2029/U+0085.
+    return [json.loads(l) for l in Path(path).read_text(encoding="utf-8").split("\n") if l.strip()]
+
+
 def generate_all(steerer, source, contexts, emotions, alphas, steer_layers,
                  out_path, max_new_tokens=120, resume=True, scale_mode="addend",
                  conditions: Optional[List[str]] = None,
@@ -729,31 +752,78 @@ def _judge_messages(text: str, target_lang: str, emotion_options: List[str]) -> 
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
 
 
-def _parse_judge(content: str) -> Optional[dict]:
-    m = re.search(r"\{.*\}", content or "", re.DOTALL)
+def _judge_json_object(content: str) -> Optional[dict]:
+    """The JSON object of a judge reply, or None.
+
+    First the original rule: the span from the first "{" to the last "}". Every reply
+    that rule could decode is decoded exactly as before, so verdicts stay comparable
+    with the ones collected for the paper. Only when that span does not decode (for
+    example when the answer sits in reasoning text that contains other braces) are the
+    individual objects in the reply tried, and the last one carrying an "emotion" key
+    is taken."""
+    content = content or ""
+    m = re.search(r"\{.*\}", content, re.DOTALL)
     if not m:
         return None
     try:
         d = json.loads(m.group(0))
+        return d if isinstance(d, dict) else None
     except (json.JSONDecodeError, ValueError):
+        pass
+    decoder = json.JSONDecoder()
+    found = None
+    for i, ch in enumerate(content):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(content, i)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(obj, dict) and "emotion" in obj:
+            found = obj
+    return found
+
+
+def _judge_bool(value) -> Optional[bool]:
+    """language_ok as a bool. JSON booleans (what the prompt asks for) and numbers map
+    as bool() always did; the strings "false"/"no"/"0" are False instead of True."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in ("true", "yes", "1"):
+            return True
+        if v in ("false", "no", "0"):
+            return False
+        return None
+    return bool(value)
+
+
+def _parse_judge(content: str) -> Optional[dict]:
+    d = _judge_json_object(content)
+    if d is None:
         return None
     emo = str(d.get("emotion", "")).strip().lower()
-    lang_ok = d.get("language_ok")
     flu = d.get("fluency")
     try:
         flu = int(flu)
     except (TypeError, ValueError):
         flu = None
     return {"j_emotion": emo or None,
-            "j_language_ok": bool(lang_ok) if lang_ok is not None else None,
+            "j_language_ok": _judge_bool(d.get("language_ok")),
             "j_fluency": flu}
 
 
 def run_judge(records, emotions, out_path, judge_alpha,
               judge_conditions=("baseline", "cross", "same", "opposite"),
               api_cfg=None, resume=True) -> List[dict]:
-    """Judge a subset of generations via NIM (judge_alpha + given conditions),
-    writing judged.jsonl resumably. Needs NVAPI_KEY."""
+    """Judge a subset of generations (judge_alpha + given conditions) on an
+    OpenAI-compatible endpoint, writing judged.jsonl resumably. Needs NVAPI_KEY.
+
+    Resume: a row counts as judged only if it has a verdict (j_emotion). Rows of this
+    pass whose earlier call failed or came back unparseable are removed from the file
+    and judged again; rows of other alphas or conditions are left as they are.
+    Generation rows duplicated by a resumed run are judged once (first occurrence)."""
     import requests
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -764,17 +834,41 @@ def run_judge(records, emotions, out_path, judge_alpha,
     if not key:
         raise RuntimeError("NVAPI_KEY not set; the LLM judge needs it.")
 
-    todo = [r for r in records
-            if r["condition"] in judge_conditions
-            and (r["condition"] == "baseline" or float(r["alpha"]) == float(judge_alpha))]
+    todo, seen = [], set()
+    for r in records:
+        if r["condition"] not in judge_conditions:
+            continue
+        if r["condition"] != "baseline" and float(r["alpha"]) != float(judge_alpha):
+            continue
+        k = _gen_key(r)
+        if k not in seen:
+            seen.add(k)
+            todo.append(r)
 
     out_path = Path(out_path)
     done_keys: set = set()
     judged: List[dict] = []
     if resume and out_path.exists():
+        kept, n_failed = [], 0
         for line in out_path.read_text(encoding="utf-8").split("\n"):
-            if line.strip():
-                jr = json.loads(line); judged.append(jr); done_keys.add(_gen_key(jr))
+            if not line.strip():
+                continue
+            jr = json.loads(line)
+            k = _gen_key(jr)
+            if jr.get("j_emotion") is None and k in seen:
+                n_failed += 1                  # failed verdict of this pass: judge again
+                continue
+            kept.append(jr)
+            if jr.get("j_emotion") is not None:
+                done_keys.add(k)
+        if n_failed:
+            tmp = out_path.with_name(out_path.name + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                for jr in kept:
+                    f.write(json.dumps(jr, ensure_ascii=False) + "\n")
+            os.replace(tmp, out_path)
+            logger.info("Judge: retrying %d rows without a verdict.", n_failed)
+        judged = kept
     todo = [r for r in todo if _gen_key(r) not in done_keys]
     logger.info("Judge: %d to do (%d already judged).", len(todo), len(judged))
 

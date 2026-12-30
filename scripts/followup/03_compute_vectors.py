@@ -15,7 +15,13 @@ is encoded in the filename suffix:
   --splits train         -> emotion_vectors.<method>.trainonly.pkl
   --splits train,valid   -> emotion_vectors.<method>.pkl   (full)
 
-The target layer is fixed at round(n_layers * 2/3). By default only that layer's
+The target layer is fixed at round(n_layers * 2/3): 27 for Ministral-3 14B, 24 for
+Qwen-3 8B, 28 for Gemma-4 E4B, and 19 for Qwen-2.5 7B. That layer's vector is the
+single-layer steering direction of the fixed-addition arms, and 05_validation.py builds
+the probe instruments there. 07_steering_causal.py takes its read-out and injection
+layers from --target_layer instead (18 and 15-17 for Qwen-2.5 7B in the paper runs), so
+for Qwen-2.5 7B the injected direction sits one layer above the read-out layer; the
+paper's runs were made this way. By default only that layer's
 vector is stored (the activations are usually single-layer too — see script 02's
 --store_layers); pass --store_all_layers (with all-layer activations) to keep
 per-layer vectors for a layer-separation study. Un-normalized raw vectors are NOT

@@ -9,6 +9,10 @@ Usage:
 Loads activations, computes difference-in-means at the target layer, applies
 neutral-activation PCA denoising, and saves the result.
 Prints sanity-check logit-lens readouts for a few emotions.
+
+These are not the paper's vectors. scripts/run_vectors.sh runs this script for the
+payload layout and target layer, then scripts/rq1_rerun/02_topic_matched_vectors.py
+replaces the vectors with the topic-matched contrast of Section 3.1 (no denoising).
 """
 from __future__ import annotations
 
@@ -40,7 +44,7 @@ logger = logging.getLogger("scripts.03_compute_vectors")
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--family", default="llama", choices=get_model_families())
+    p.add_argument("--family", required=True, choices=get_model_families())
     p.add_argument("--scale", required=True)
     p.add_argument("--variant", required=True)
     p.add_argument("--skip_logit_lens", action="store_true",
@@ -91,7 +95,7 @@ def main() -> None:
     activations = loaded["activations"]
     neutral = loaded["neutral"]
     labels = loaded["labels"]
-    emotions = sorted(set(labels))
+    emotions = sorted(set(labels) - {"neutral"})
     activation_source_desc = (
         ", ".join(f"{tag}:{path}" for tag, path in loaded["sources"].items())
     )

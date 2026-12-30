@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BRIGHTER activations (App. D.2, Table 13) for the four steering models. GPU.
+# BRIGHTER activations (App. D.2, Table 15) for the four steering models. GPU.
 #
 #   python scripts/c1_brighter/prepare_brighter.py     # test split -> outputs_brighter/<lang>/stories/
 #   bash scripts/c1_brighter/run_brighter_extract.sh

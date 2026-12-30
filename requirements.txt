@@ -1,8 +1,9 @@
 # Versions used for the paper's runs (Python 3.11).
 torch==2.6.0
 # Gemma 4 and Ministral 3 need a recent Transformers; the runs used 5.7.0.dev0 built from
-# main (Ministral 3 also ran under transformers 5.6.2 + torch 2.11 in a separate env).
-transformers @ git+https://github.com/huggingface/transformers.git
+# this commit of main. Ministral 3 also ran in a separate environment with
+# transformers==5.6.2, torch==2.11.0 (CUDA 12.8) and mistral-common==1.11.0.
+transformers @ git+https://github.com/huggingface/transformers.git@c472755e79aac54d675845bff5e5c821c21260af
 accelerate>=1.1.0
 tokenizers>=0.22.0,<=0.23.0
 huggingface-hub>=1.5.0,<2.0

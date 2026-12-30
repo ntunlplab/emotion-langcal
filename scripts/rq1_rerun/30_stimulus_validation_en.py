@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """RQ1 rerun, step 30: English agreement between the emotion directions from our stimuli
 (outputs/) and from the GPT-OSS stimuli (outputs_gpt/) for the models with an English GPT
-tree (Table tab:stimulus-validation-models): mean matched cosine, 95th percentile of the
+tree (Table 13, top block): mean matched cosine, 95th percentile of the
 mismatched cosines, nearest-neighbour count, and RSA, after removing each set's mean
 direction, at the target layer (same estimators as scripts/c1_brighter/compare_human_skip.py).
 

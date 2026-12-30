@@ -23,7 +23,7 @@ Why it scales by CPU, not RAM:
 
 Examples:
   # plan only, no execution
-  python scripts/run_probe_parallel.py --scale large --variant instruct --dry-run
+  python scripts/run_probe_parallel.py --scale large --variant instruct --dry_run
 
   # full run (Ministral 3 14B), all cores
   python scripts/run_probe_parallel.py --family ministral --scale large --variant instruct
@@ -54,10 +54,10 @@ from src.common import (
 
 ROOT = Path(__file__).resolve().parent.parent
 PROBE_SCRIPT = "scripts/10_probe_emotion_crosslingual.py"
-DEFAULT_LANGS = "en,zh,ko,ja,fr,de,pt,es,ar,it,nl,sw,yo"
+DEFAULT_LANGS = "en,zh,ko,ja,fr,de,pt,es,ar,it,nl,sw,yo,ps"
 
 # Reference: ~21 min per (train-lang x center) piece for Ministral-3-14B
-# (40 layers, 1 feature_norm, 13 test langs) on a 32-core host, measured
+# (40 layers, 1 feature_norm, 13 test langs at the time) on a 32-core host, measured
 # 2026-05. Smaller models / faster CPUs are quicker — pass --minutes-per-piece
 # to recalibrate for a different model or host.
 REF_MINUTES_PER_PIECE = 21.0

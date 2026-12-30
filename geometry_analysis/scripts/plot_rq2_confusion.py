@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Paper figure `rq2-confusion`: pooled cross-language confusion of the emotion probes,
+"""Fig. 5 (`rq2-confusion`): pooled cross-language confusion of the emotion probes,
 direct (raw) against LangCal, for one reader model.
 
 Reproduces the published panels for Ministral-3 14B (correct 52% / 62%,

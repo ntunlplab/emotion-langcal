@@ -3,7 +3,7 @@
 one model, loading the model once.
 
 For each language with emotional activations in the current tree (EMOTION_OUTPUTS_DIR,
-default outputs/), reads <tree>/<lang>/stories/neutral_narratives.jsonl (step 0), drops
+default outputs/), reads <tree>/<lang>/stories/neutral_narratives.jsonl (written by 01_split_stories.py), drops
 only the first N^neu tokens (config/languages.yaml neutral_skip_tokens, 3 to 5), mean-pools
 every layer, and writes, next to the emotional activations,
 
@@ -63,6 +63,12 @@ def main():
         if not (out_dir / "activations.train.npy").exists():
             logger.info("[%s] no emotional activations in %s, skipping", lang, out_dir)
             continue
+        if not stories.exists():
+            raise SystemExit(
+                f"[{lang}] missing {stories}. It is written by scripts/01_split_stories.py when "
+                "stories.jsonl includes the neutral narratives (01_generate_stories.py --emotions "
+                "neutral), or by scripts/import_gpt_stories.py for the GPT-OSS tree."
+            )
         done = out_dir / f"activations.{SUFFIX}.npy"
         if done.exists() and is_npy_file_valid(done):
             logger.info("[%s] %s exists, skipping", lang, done.name)

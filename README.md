@@ -59,8 +59,8 @@ conda create -n langcal python=3.11 && conda activate langcal
 pip install -r requirements.txt
 
 # released data: stories, probing results, steering generations and judge verdicts
-huggingface-cli download ntunlplab/emotion-langcal --repo-type dataset --local-dir . \
-    --include "outputs/*" "outputs_gpt/*" "analysis/*"
+hf download ntunlplab/emotion-langcal --repo-type dataset --local-dir . \
+    --include "outputs/*" --include "outputs_gpt/*" --include "analysis/*"
 ```
 
 Load the stories directly:
@@ -130,23 +130,43 @@ Model tags used in paths: `Qwen2.5-3B-Instruct`, `Qwen2.5-7B-Instruct`, `Qwen3-0
 
 ## Reproducing the paper
 
-Each step names the paper sections it covers. Steps marked CPU can run from the released
-data; the others need the reader models.
+Each step names the paper sections it covers. Steps marked CPU need no GPU, but most
+start from the activations of step 1, which are not released. The commands that run
+directly on the released data are the Quick start, the redrawn probing table and figures
+of step 4, and the first four result rows of step 5.
 
 ### 0. Stimuli (Section 2, Appendix A) — included in the dataset
 
 ```bash
-# 20 emotions x 100 topics x 5 replicates, then 5 neutral narratives per topic
-python scripts/01_generate_stories.py --language en --emotions core20  --api_model google/gemma-4-31b-it
-python scripts/01_generate_stories.py --language en --emotions neutral --api_model google/gemma-4-31b-it
-python scripts/01_split_stories.py --language en      # topic-disjoint 80/20 split, seed 42
+# 20 emotions x 100 topics x 5 replicates, then 5 neutral narratives per topic (both go to stories.jsonl)
+NVAPI_KEY=... python scripts/01_generate_stories.py --language en --emotions core20  --api_model google/gemma-4-31b-it
+NVAPI_KEY=... python scripts/01_generate_stories.py --language en --emotions neutral --api_model google/gemma-4-31b-it
+python scripts/01_split_stories.py --language en   # topic-disjoint 80/20 split, seed 42
+# -> train/valid_stories.jsonl (20 emotions), train/valid_stories.with_neutral.jsonl, neutral_narratives.jsonl
 ```
 
 Generation settings are in `config/models.yaml` (`generation`, `api`); prompts, the
 emotion vocabulary and the prompt-echo markers in `config/languages.yaml`; the
-standalone-word filter in `src/text_utils.py`. The second-generator corpus was produced
-the same way with `--api_model openai/gpt-oss-120b --stories_per_topic 10 --emotions
-core20_neutral` and subsampled to repeats 0-4 (`scripts/import_gpt_stories.py`).
+standalone-word filter in `src/text_utils.py`. The topic list of each language is
+`data/topics_<lang>.txt`: twelve languages translate the English list, and Chinese and
+Korean share a separate list. The 80/20 split is drawn separately in each language, so
+the held-out topics differ across languages.
+
+The second-generator corpus is generated into a separate tree with 10 stories per topic,
+subsampled to repeats 0-4, and split. Its zh and ko stories use translations of the
+English list (`--topics_file data/topics_<lang>.gptoss.txt`, and `--allow_topic_mismatch`
+on import).
+
+```bash
+EMOTION_OUTPUTS_DIR=outputs_gptoss_raw NVAPI_KEY=... python scripts/01_generate_stories.py --language en \
+    --emotions core20_neutral --api_model openai/gpt-oss-120b --stories_per_topic 10
+python scripts/import_gpt_stories.py --source_tree outputs_gptoss_raw --languages en
+EMOTION_OUTPUTS_DIR=outputs_gpt python scripts/01_split_stories.py --language en
+```
+
+About 1% of the Pashto narratives of the main corpus are repetition loops, kept as in
+the paper, and texts longer than 512 tokens are truncated at extraction
+(`extraction.max_seq_length`).
 
 ### 1. Activations (Section 2, Appendix B) — GPU
 
@@ -180,8 +200,8 @@ no denoising (`scripts/rq1_rerun/02_topic_matched_vectors.py`). The target layer
 | Fig. 2b (joint PCA) | `python geometry_analysis/scripts/plot_joint_pca_family.py --compact --models Ministral-3-14B-Instruct-2512-BF16:ministral,large --output-dir figures` | `figures/` |
 | Figs. 13-14 (within-language PCA, all models) | `python scripts/plot_pca_language_panels.py --compact-pages --page-model-counts 5 5 --row-height 0.8` | `figures/` |
 
-`10_geometry_tables.py` also needs the fertility table of step 6 (included in the
-dataset).
+These commands read the vectors of step 2. `10_geometry_tables.py` also needs the
+fertility table of step 6 (included in the dataset).
 
 ### 4. RQ2: probing and LangCal (Section 4, Appendices C and G) — CPU
 
@@ -206,7 +226,16 @@ bash scripts/run_steer_prep.sh ministral large 40                     # CPU: ste
 bash scripts/run_steer_gen.sh ministral large 27                      # GPU: four arms x 13 targets
 NVAPI_KEY=... bash scripts/run_steer_judge.sh ministral large 27      # judge (gpt-oss-120b, T = 0)
 bash scripts/followup/run_alpha_ablation.sh                           # Table 3 (Ministral-3 14B)
+# judge every alpha of the ablation with a judge bundle, then import the verdicts
+python scripts/pack_judge_bundle.py \
+    --run_glob "Ministral-3-14B-Instruct-2512-BF16/steering_generation_*_alphaabl_*" \
+    --run_glob "Ministral-3-14B-Instruct-2512-BF16/steering_generation_*_a010fp16_*"
+python scripts/import_judge_bundle.py --results <bundle results dir>
 ```
+
+Rerunning `run_steer_judge.sh` judges again the rows without a verdict. GPT-OSS-120B is
+no longer served on NIM, so set `api.base_url` in `config/models.yaml` to any
+OpenAI-compatible server of the model, or use a judge bundle as above.
 
 Paper settings for the other models: `qwen3 8b 36` / target layer 24, `qwen medium 28` /
 18 with `MODEL_DTYPE=float16`, `gemma e4b 42` / 28 (injection at the three layers below
@@ -218,17 +247,23 @@ Rotated, `ec_raw_nr` = LangCal, `ec_raw_sp_both` = closed loop;
 the `opposite` condition is the negated direction. `scripts/pack_judge_bundle.py` and
 `scripts/import_judge_bundle.py` judge with a self-hosted copy of the same model (vLLM)
 and run the 312-row calibration against hosted verdicts (Appendix H.5).
-`scripts/rejudge_steering.py` re-scores runs with the second judge (Nemotron-3 Ultra,
-Appendix H.5).
+The second judge (Nemotron-3 Ultra, Appendix H.5) re-scored the 12 LangCal runs of
+Qwen-3 8B: `NVAPI_KEY=... python scripts/rejudge_steering.py --judge_model
+<provider>/nemotron-3-ultra-550b-a55b --models Qwen3-8B --arms LangCal --langs
+ar,de,es,fr,it,ja,ko,nl,ps,pt,sw,yo`.
+For Qwen-2.5 7B the steering directions are taken at layer 19, `round(28 x 2/3)` in
+`scripts/followup/03_compute_vectors.py`, while the run tags, the read-out layer and the
+injection layers 15-17 follow `--target_layer 18`; the other three models give the same
+layer under either rounding.
 
 | Result | Command (CPU) |
 |---|---|
 | Tables 2, 27-29, language gate | `python scripts/steering_tables.py --model all` |
 | Table 26 (paired differences, bootstrap intervals) | `python scripts/steering_ci.py` |
-| Tables 4 and 25 (closed loop, gains 1 and 2), second-judge agreement | `python scripts/cpu_followups/a345_steering_analyses.py` |
+| Tables 4 and 25 (closed loop, gains 1 and 2, cross-language columns), second-judge agreement | `python scripts/cpu_followups/a345_steering_analyses.py`; the same-language columns of Table 4 come from `steering_tables.py` (Table 29a) |
 | Table 3 (injection strength) | `python scripts/followup/alpha_ablation_report.py` |
 | Table 24 (collinearity) | `python scripts/collinearity_table.py` |
-| Fig. 4a-b | `python scripts/followup/plot_steering_dissociation.py --out figures/steering-dissociation-wide --figsize 3.37 1.5 --font_scale 1.5 --legend --lift_percent`, then `python scripts/plot_steering_fertility_panels.py` |
+| Fig. 4a-b | `python scripts/followup/plot_steering_dissociation.py --out figures/steering-dissociation-wide --figsize 3.37 1.5 --font_scale 1.5 --legend --lift_percent`, then `python scripts/plot_steering_fertility_panels.py`; the default leave-one-out map gives the paper's 0.97, and `--rotation_fit all` plots the injected rotated direction (0.99) |
 
 The first four rows run on the verdicts in the dataset. Table 24 and Fig. 4a need the
 train-only steering vectors of `run_steer_prep.sh`. Bootstrap intervals can differ from
@@ -254,8 +289,11 @@ EMOTION_OUTPUTS_DIR=outputs_gpt bash scripts/run_extract.sh ministral large
 EMOTION_OUTPUTS_DIR=outputs_gpt bash scripts/run_vectors.sh ministral large
 python scripts/cross_generator_14lang.py          # per-language agreement, RSA matrices, rho
 python scripts/plot_cross_generator_langs.py fit  # Fig. 8
-python scripts/rq1_rerun/30_stimulus_validation_en.py   # Table 13, GPT-OSS rows (also gemma e4b / e2b, English)
+python scripts/rq1_rerun/30_stimulus_validation_en.py   # Table 13, GPT-OSS rows
 ```
+
+The Gemma-4 E4B and E2B rows of Table 13 need English only: run `run_extract.sh` and
+`run_vectors.sh` for `gemma e4b` and `gemma e2b` with `LANGS=en`, once for each tree.
 
 Human-written text (Table 13 bottom, Table 14): EmpatheticDialogues and GoEmotions, read
 by Ministral-3 14B. Put the original files under `data/human_raw/{ed,goemotions}`.
@@ -263,9 +301,8 @@ by Ministral-3 14B. Put the original files under `data/human_raw/{ed,goemotions}
 ```bash
 python scripts/import_human_stories.py
 bash scripts/c1_brighter/run_human_extract_skip1.sh          # GPU
-python scripts/c1_brighter/compare_human_skip.py
-python scripts/15_human_transfer.py --tree_suffix _skip1
-python scripts/15b_human_probe_scan.py --tree_suffix _skip1
+python scripts/15b_human_probe_scan.py --tree_suffix _skip1  # Table 14
+python scripts/c1_brighter/compare_human_skip.py             # Table 13 bottom
 ```
 
 BRIGHTER (Table 15), for the four steering models. The test split is downloaded from the
@@ -280,8 +317,9 @@ python scripts/c1_brighter/report_brighter.py --suffix skip1
 
 ### 8. Steering: English to English and all 20 emotions (Appendix I.4)
 
-English to English uses the arms of step 5 with English as the target (run tags ending
-in `_en2en`; their verdicts are in the dataset). The 20-emotion experiment and the
+English to English uses the arms of step 5 with English as the target:
+`TARGETS=en bash scripts/run_steer_gen.sh ministral large 27`, then the same with
+`run_steer_judge.sh` (run tags ending in `_en2en`; their verdicts are in the dataset). The 20-emotion experiment and the
 alternative directions (common component, valence axis, valence-removed LangCal,
 near-synonym contrasts, random) run on Ministral-3 14B:
 
@@ -289,7 +327,9 @@ near-synonym contrasts, random) run on Ministral-3 14B:
 python scripts/followup/_build_specificity_vectors.py --languages en,zh,fr,ar   # CPU, once
 bash scripts/followup/run_specificity.sh <gpu> [e1|e2|all]                        # GPU, generation
 python scripts/followup/_build_judge_ceiling_inputs.py                            # judge ceiling inputs
-# judge with run_steer_judge.sh or pack_judge_bundle.py / import_judge_bundle.py, then
+python scripts/pack_judge_bundle.py --run_glob "Ministral-3-14B-Instruct-2512-BF16/steering_generation_spec_*"
+# run the bundle (see its README.md), then
+python scripts/import_judge_bundle.py --results <bundle results dir>
 python scripts/followup/specificity_emo20_report.py                               # Table 30
 ```
 
@@ -301,6 +341,10 @@ Every run of this experiment is judged with the same 20-emotion question
 ```bash
 python scripts/calibration/calibration_shift_sweep.py     # Table 12
 ```
+
+As in Table 12, probes trained in the 13 languages other than Pashto are applied to all
+14 languages; `--train_languages all` adds the Pashto probes, which shifts the values by
+up to 0.03.
 
 It reuses the probes saved by `run_probing.sh`; nothing is retrained. Results go to
 `analysis/robustness/`.
@@ -314,30 +358,41 @@ continuations: they score a fixed option set and return a probability per option
 only in the `run` stage.
 
 ```bash
-L=ar,de,en,es,fr,it,ja,ko,nl,ps,pt,sw,yo,zh
+# The sample draws from one random stream across languages, so keep these orders:
+# they reproduce the paper's requests exactly.
+LS=en,zh,ko,ja,fr,de,pt,es,ar,it,nl,sw,yo,ps
+LT=zh,ko,ja,fr,de,pt,es,ar,it,nl,sw,ps,yo
 V=scripts/decision_models/glide_validate.py
 # 1. requests: 50 narratives per language and emotion, 25 steering continuations per
 #    model, arm, target, condition, and emotion (CPU)
-python $V prepare-stories --langs $L --per_cell 50 --out glide_runs/stories_full/requests.jsonl
-python $V prepare-stories --langs $L --per_cell 50 --outputs_dir outputs_gpt --generator gptoss \
+python $V prepare-stories --langs $LS --per_cell 50 --out glide_runs/stories_full/requests.jsonl
+python $V prepare-stories --langs $LS --per_cell 50 --outputs_dir outputs_gpt --generator gptoss \
     --allow_missing --out glide_runs/stories_gpt/requests.jsonl
-python $V prepare-steering --arms LangCal,Raw --langs ar,de,es,fr,it,ja,ko,nl,ps,pt,sw,yo,zh \
-    --per_cell 25 --out glide_runs/steering_full/requests.jsonl
-# 2. each decision model, for each of the three request files (GPU)
+python $V prepare-steering --arms LangCal,Raw --langs $LT --per_cell 25 \
+    --out glide_runs/steering_full/requests.jsonl
+# 2. each decision model, for each request file (GPU)
 python $V run --requests glide_runs/stories_full/requests.jsonl \
     --out glide_runs/stories_full/results_glide.jsonl --backend python --model <GLiDE-27B dir> --annotator glide
 # 3. tables (CPU)
 python scripts/decision_models/compare_annotators.py    # Tables 16 and 17 -> glide_runs/compare/report.md
-# full-corpus AUROC (Appendix E) also needs the rest of each corpus labelled: requests built
-# with --per_cell 0, one folder per generator and language, glide_runs/all_shards/sa_<lang>/
-# (Gemma) and sg_<lang>/ (GPT-OSS)
-python scripts/decision_models/full_corpus_auroc.py
-# back-translation with NLLB-200 3.3B, scored by chrF
+# full-corpus AUROC: label the rest of each corpus, one folder per generator and language
+# (ids shared with the sample are merged)
+python $V prepare-stories --langs <lang> --per_cell 0 --out glide_runs/all_shards/sa_<lang>/requests.jsonl
+python $V prepare-stories --langs <lang> --per_cell 0 --outputs_dir outputs_gpt --generator gptoss \
+    --allow_missing --out glide_runs/all_shards/sg_<lang>/requests.jsonl
+python scripts/decision_models/full_corpus_auroc.py    # -> analysis/robustness/full_corpus_auroc.md
+# back-translation with NLLB-200 3.3B: prompt chrF, and 1,050 Gemma-4 narratives per
+# language (sw, ps, yo, zh) re-labelled in English
 python scripts/decision_models/nllb_prep.py prepare
 python scripts/decision_models/nllb_translate.py --model <NLLB-200 3.3B dir> \
     --units glide_runs/nllb/units.jsonl --out glide_runs/nllb/translations.jsonl   # GPU
-python scripts/decision_models/nllb_prep.py assemble
+python scripts/decision_models/nllb_prep.py assemble   # -> analysis/robustness/nllb_backtranslation.md
+python $V run --requests glide_runs/stories_nllb/requests.jsonl \
+    --out glide_runs/stories_nllb/results_glide.jsonl --backend python --model <GLiDE-27B dir> --annotator glide
+python scripts/decision_models/nllb_prep.py compare    # before/after AUROC -> analysis/robustness/nllb_stories.md
 ```
+
+Each `run` is repeated for every annotator.
 
 The annotator names are `glide`, `metaencoder`, `standardone`, and `karpo` (GLiDE-27B,
 Meta-Encoder, StandardOne-8B, Karpo-Decision-31B); `--backend` selects the client for

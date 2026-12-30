@@ -20,7 +20,8 @@ TARGET-language mean is estimated changes:
 
 Every other condition is scored on the full balanced evaluation split. Reported: the
 median over cross-language pairs of the per-pair median macro-F1 over the evaluated
-layers (as in Table probe-summary, but on a subset of layers).
+layers (as in Table 1, but on a subset of layers). Not reported in the paper; Table 12 comes
+from calibration_shift_sweep.py.
 
     python scripts/calibration/calibration_robustness.py --model Ministral-3-14B-Instruct-2512-BF16
 """
@@ -42,6 +43,25 @@ from src.emotion_metadata import EMOTION_METADATA  # noqa: E402
 from src.probing import load_split_data  # noqa: E402
 
 LANGS = ["en", "zh", "ko", "ja", "fr", "de", "pt", "es", "ar", "it", "nl", "sw", "yo", "ps"]
+# Probe (training) languages of the calibration analyses in the paper (Table 12): all but
+# Pashto, whose probes were added to the probing run later. All 14 are test languages.
+PAPER_TRAIN_LANGS = [l for l in LANGS if l != "ps"]
+
+
+def resolve_train_langs(pdir, spec):
+    """Training languages from a comma list or 'all' (every language of the probing run),
+    keeping only those with saved probes under pdir/probes."""
+    run_langs = json.load(open(pdir / "run_config.json"))["languages"]
+    wanted = run_langs if spec == "all" else [l.strip() for l in spec.split(",") if l.strip()]
+    unknown = [l for l in wanted if l not in LANGS]
+    if unknown:
+        raise SystemExit(f"unknown training language(s): {unknown}")
+    have = [l for l in wanted if l in run_langs and any((pdir / "probes").glob(f"train-{l}_*"))]
+    missing = [l for l in wanted if l not in have]
+    if missing:
+        raise SystemExit(f"no saved probes for training language(s) {missing} in {pdir}; "
+                         "run scripts/run_probing.sh first")
+    return have
 
 
 def load_probe(pdir, train_lang, layer, center):
@@ -70,10 +90,11 @@ def main():
     ap.add_argument("--indep_n", type=int, default=2000, help="train-split rows used for the independent mean")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--train_languages", default=",".join(PAPER_TRAIN_LANGS),
+                    help="probe languages, comma list or 'all' (default: the 13 of Table 12, no ps)")
     a = ap.parse_args()
     pdir = Path(a.probing_dir or ROOT / "outputs" / "cross_language" / a.model / "probing")  # run_probing.sh output
-    cfg = json.load(open(pdir / "run_config.json"))
-    train_langs = [l for l in cfg["languages"] if (pdir / "probes").glob(f"train-{l}_*")]
+    train_langs = resolve_train_langs(pdir, a.train_languages)
     rng = np.random.default_rng(a.seed)
 
     # data: evaluation (valid) and independent calibration (train) splits

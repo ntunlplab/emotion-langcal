@@ -37,7 +37,7 @@ from src.common import load_emotions_config  # noqa: E402
 LANGS = ["en", "zh", "ko", "ja", "fr", "de", "pt", "es", "ar", "it", "nl", "sw", "yo", "ps"]
 TAGS = ["Ministral-3-14B-Instruct-2512-BF16", "Ministral-3-8B-Instruct-2512-BF16", "Qwen2.5-7B-Instruct",
         "Qwen2.5-3B-Instruct", "Qwen3-8B", "Qwen3-4B", "Qwen3-1.7B", "Qwen3-0.6B", "gemma-4-E4B-it",
-        "gemma-4-E2B-it", "gemma-4-12B-it"]
+        "gemma-4-E2B-it"]
 CHUNK = 256
 
 
@@ -46,7 +46,7 @@ def topic_of(lang):
     'topic', so 10,500 rows share 105 ids); the texts are unique and map to one topic each."""
     m = {}
     for path in (Path(OUTPUTS_DIR) / lang / "stories").glob("*.jsonl"):
-        for line in open(path):
+        for line in open(path, encoding="utf-8"):
             if line.strip():
                 r = json.loads(line)
                 if "text" in r and "topic" in r:
@@ -72,17 +72,37 @@ def class_topic_means(arr, labels, topics, keep):
     return {k: sums[k] / counts[k] for k in sums}, counts
 
 
+def _load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def one(tag, lang, emotions):
+    """Write the vectors of one (model, language). Returns (min topics per emotion,
+    neutral rows), or a string saying which input is missing."""
     d = Path(OUTPUTS_DIR) / lang / "activations" / tag
     vdir = Path(OUTPUTS_DIR) / lang / "vectors" / tag
     neu_path = d / "activations.neutralnarr.npy"
-    if not neu_path.exists() or not (d / "activations.train.npy").exists() or not (vdir / "emotion_vectors.pkl").exists():
-        return None
+    needed = {
+        "emotional activations (scripts/02_extract_activations.py)": d / "activations.train.npy",
+        "neutral-narrative activations (scripts/rq1_rerun/01_extract_neutral_narratives.py)": neu_path,
+        "step-03 payload (scripts/03_compute_vectors.py)": vdir / "emotion_vectors.pkl",
+    }
+    missing = [f"{what}: {path}" for what, path in needed.items() if not path.exists()]
+    if missing:
+        return "missing " + "; ".join(missing)
     t_of = topic_of(lang)
     emo_means, emo_counts = {}, {}
     for sp in ("train", "valid"):
-        texts = json.load(open(d / f"texts.{sp}.json"))
-        labs = json.load(open(d / f"labels.{sp}.json"))
+        if not (d / f"activations.{sp}.npy").exists():
+            print(f"WARNING {lang}/{tag}: no {sp} split, building the vectors without it", flush=True)
+            continue
+        texts = _load_json(d / f"texts.{sp}.json")
+        labs = _load_json(d / f"labels.{sp}.json")
+        unknown = [t for t in texts if t not in t_of]
+        if unknown:
+            raise SystemExit(f"{lang}/{tag}: {len(unknown)} {sp} texts are not in any story file of "
+                             f"{Path(OUTPUTS_DIR) / lang / 'stories'}; re-extract or restore the stories")
         m, c = class_topic_means(np.load(d / f"activations.{sp}.npy", mmap_mode="r"), labs,
                                  [t_of[t] for t in texts], set(emotions))
         for k in m:
@@ -92,17 +112,31 @@ def one(tag, lang, emotions):
                 emo_counts[k] = n0 + n1
             else:
                 emo_means[k], emo_counts[k] = m[k], c[k]
-    ntexts = json.load(open(d / "texts.neutralnarr.json"))
-    nlabs = json.load(open(d / "labels.neutralnarr.json"))
+    ntexts = _load_json(d / "texts.neutralnarr.json")
+    nlabs = _load_json(d / "labels.neutralnarr.json")
+    unknown = [t for t in ntexts if t not in t_of]
+    if unknown:
+        raise SystemExit(f"{lang}/{tag}: {len(unknown)} neutral texts are not in "
+                         f"{Path(OUTPUTS_DIR) / lang / 'stories' / 'neutral_narratives.jsonl'}")
     neu_means, neu_counts = class_topic_means(np.load(neu_path, mmap_mode="r"), nlabs,
                                               [t_of[t] for t in ntexts], {"neutral"})
     neu_by_topic = {t: v for (_, t), v in neu_means.items()}
     raw = {}
     for e in emotions:
-        tops = sorted(t for (lab, t) in emo_means if lab == e and t in neu_by_topic)
+        emo_topics = {t for (lab, t) in emo_means if lab == e}
+        if not emo_topics:
+            raise SystemExit(f"{lang}/{tag}: no activations for emotion '{e}'")
+        unpaired = sorted(emo_topics - set(neu_by_topic))
+        if unpaired:
+            print(f"WARNING {lang}/{tag}: emotion '{e}' has {len(unpaired)} topic(s) without "
+                  f"neutral narratives, dropped: {unpaired[:3]}", flush=True)
+        tops = sorted(emo_topics & set(neu_by_topic))
+        if not tops:
+            raise SystemExit(f"{lang}/{tag}: emotion '{e}' shares no topic with the neutral narratives")
         raw[e] = np.mean([emo_means[(e, t)] - neu_by_topic[t] for t in tops], axis=0)   # (L, H)
     n_topics = {e: sum(1 for (lab, t) in emo_means if lab == e and t in neu_by_topic) for e in emotions}
-    old = pickle.load(open(vdir / "emotion_vectors.pkl", "rb"))
+    with open(vdir / "emotion_vectors.pkl", "rb") as f:
+        old = pickle.load(f)
     if old["metadata"].get("baseline") == "topic_matched_neutral_narratives":
         bak_meta = old["metadata"]
     else:
@@ -142,12 +176,25 @@ def main():
     p.add_argument("--languages", nargs="+", default=LANGS)
     a = p.parse_args()
     emotions = sorted(load_emotions_config()["core_20"])
-    tags = TAGS if a.models == ["all"] else a.models
+    explicit = a.models != ["all"]
+    tags = a.models if explicit else TAGS
+    n_written, skipped = 0, []
     for tag in tags:
         for lang in a.languages:
             r = one(tag, lang, emotions)
-            if r is not None:
-                print(f"{OUTPUTS_DIR.name}/{lang}/{tag}: topics per emotion >= {r[0]}, neutral rows {r[1]}", flush=True)
+            if isinstance(r, str):
+                skipped.append(f"{lang}/{tag}: {r}")
+                continue
+            n_written += 1
+            print(f"{OUTPUTS_DIR.name}/{lang}/{tag}: topics per emotion >= {r[0]}, neutral rows {r[1]}", flush=True)
+    # With --models all, absent models are expected; an explicitly named model
+    # should have every requested language.
+    for msg in skipped:
+        print(("WARNING skipped " if explicit else "skipped ") + msg, flush=True)
+    if n_written == 0:
+        raise SystemExit("no vectors written")
+    if explicit and skipped:
+        raise SystemExit(f"{len(skipped)} requested (model, language) pairs were skipped")
 
 
 if __name__ == "__main__":

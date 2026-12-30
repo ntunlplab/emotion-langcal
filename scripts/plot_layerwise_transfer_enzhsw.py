@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Paper figure `fig:layerwise-transfer`: layerwise cross-lingual probe transfer in
+"""Fig. 3: layerwise cross-lingual probe transfer in
 Ministral-3 14B, direct (top) and LangCal (bottom), training on English, Chinese, and
 Swahili (columns), one line per test language.
 

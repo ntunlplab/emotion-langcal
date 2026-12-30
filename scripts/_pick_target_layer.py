@@ -1,14 +1,17 @@
 """Pick a steering target layer from probing results, not from models.yaml.
 
-`target_layer_fraction` in models.yaml is an initial guess for new families, and
-04_validate's `best_layers.json` optimizes *projection top-1*, which is a weaker
-read-out than the linear probe the steering scoring actually uses. The Ministral
-protocol picked a layer and then verified probe macro-F1 there; this does that
-selection directly.
+`target_layer_fraction` in models.yaml is an initial guess for new families. The
+Ministral protocol picked a layer and then verified probe macro-F1 there; this does
+that selection directly.
 
-Criterion: take the protocol depth (0.667 of n_layers, as every family in
-models.yaml uses) and VERIFY the probe is still near-peak there -- do not take
-the argmax. Checked against the validated Ministral-14B run: mean self-probe
+Criterion: take the protocol depth and VERIFY the probe is still near-peak there --
+do not take the argmax. The printed layer follows the steering convention of
+scripts/followup/03_compute_vectors.py, round(n_layers * 2/3): 27 for Ministral-3 14B,
+24 for Qwen-3 8B, 28 for Gemma-4 E4B, 19 for Qwen-2.5 7B. This is the layer of the
+single-layer steering vectors and probe instruments. It is not the RQ1 target layer of
+config/models.yaml (int(n_layers * target_layer_fraction), 26 for Ministral-3 14B), and
+for Qwen-2.5 7B the paper's runs read out at layer 18 (the argument of
+run_steer_gen.sh) rather than at 19. Checked against the validated Ministral-14B run: mean self-probe
 macro-F1 peaks at L15 (0.9062), but the study steered at L27, which retains
 98.8% of that peak. Picking the argmax would have moved injection 12 layers
 earlier, where an added direction is far more likely to be washed out by the
@@ -20,7 +23,9 @@ second half of that.
 
 Usage:
     python scripts/_pick_target_layer.py <model_tag> --n-layers N [--outputs-root outputs]
-Prints: "<target_layer> <inject_layers_csv> <f1_at_target> <fraction_of_peak>"
+Prints: "<target_layer> <inject_layers_csv> <f1_at_target> <fraction_of_peak>", where
+target_layer = round(n_layers * fraction) and the injection layers are the --band layers
+below it.
 Exit code 2 if the probe at the protocol depth falls below --min-retention.
 """
 import argparse
@@ -34,8 +39,9 @@ p.add_argument("model_tag")
 p.add_argument("--outputs-root", default="outputs")
 p.add_argument("--center", default="none")
 p.add_argument("--n-layers", type=int, required=True)
-p.add_argument("--fraction", type=float, default=0.667,
-               help="Protocol relative depth; every family in models.yaml uses ~this.")
+p.add_argument("--fraction", type=float, default=2.0 / 3.0,
+               help="Protocol relative depth; target = round(n_layers * fraction), as in "
+                    "scripts/followup/03_compute_vectors.py.")
 p.add_argument("--min-retention", type=float, default=0.90,
                help="Fail if the probe at the protocol depth is below this fraction of peak.")
 p.add_argument("--band", type=int, default=3, help="How many layers to inject below target.")
@@ -55,7 +61,7 @@ if not len(df):
     sys.exit("no self-probe rows")
 
 g = df.groupby("layer")["macro_f1"].mean()
-target = int(a.n_layers * a.fraction)
+target = max(0, min(int(round(a.n_layers * a.fraction)), a.n_layers - 1))
 if target not in g.index:
     target = int(min(g.index, key=lambda x: abs(x - target)))
 peak = float(g.max())

@@ -35,7 +35,7 @@ def main():
             todo[u["src"]].append(u)
     print(f"{len(units)} units, {len(done)} done, {sum(map(len, todo.values()))} to run", flush=True)
     tok = AutoTokenizer.from_pretrained(a.model)
-    model = AutoModelForSeq2SeqLM.from_pretrained(a.model, torch_dtype=torch.bfloat16).cuda().eval()
+    model = AutoModelForSeq2SeqLM.from_pretrained(a.model, dtype=torch.bfloat16).cuda().eval()
     eng = tok.convert_tokens_to_ids("eng_Latn")
     t0, n = time.time(), 0
     with open(a.out, "a", encoding="utf-8") as f:
@@ -55,7 +55,7 @@ def main():
                 n += len(b)
                 if (i // a.batch) % 20 == 0:
                     print(f"  {src} {i + len(b)}/{len(us)}  {n / (time.time() - t0):.1f} units/s", flush=True)
-    print("JOB_DONE", flush=True)
+    print("done", flush=True)
 
 
 if __name__ == "__main__":

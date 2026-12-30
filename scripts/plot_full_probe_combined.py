@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Paper appendix figures `full-probe-all-models-{1,2}`: layerwise cross-lingual probe
+"""Figs. 15-16 (`full-probe-all-models-{1,2}`): layerwise cross-lingual probe
 transfer of several models in one figure, so the ten models fill two pages instead of
 one figure* each.
 

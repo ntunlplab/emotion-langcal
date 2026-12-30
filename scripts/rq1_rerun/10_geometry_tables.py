@@ -4,18 +4,18 @@
 For each of the ten reader models, at its target layer and over the 14 languages:
   variance   eta^2 of the 280 unit vectors under language and emotion labels, silhouette
              scores (cosine distance), and the emotion share after each language's mean
-             is removed (Table tab:variance-decomposition, Section 3.2)
+             is removed (Table 20, Section 3.2)
   valence    |r| between the first within-language principal component and binary
-             valence, per language (Table tab:within-affect-corr, Section 3.2)
+             valence, per language (Table 19, Section 3.2)
   rsa        raw cross-language RSA (Spearman over the 190 cosine distances), full and
              restricted to the 94 same-valence pairs; per-language mean RSA
   fertility  Spearman between the pairwise FLORES fertility gap and RSA, with Mantel
              p-values from 10k joint permutations of the language labels, all pairs /
              without Yoruba / without Yoruba and Swahili, and the per-language correlation
-             (Table tab:fertility-rsa)
+             (Table 22)
   perm       for Ministral-3 14B, the label-permutation test of every language pair under
-             the full and the same-valence RSA, Holm-corrected over the 91 pairs (App. B)
-Across models: Spearman between the language share and direct retention (Table probe-summary).
+             the full and the same-valence RSA, Holm-corrected over the 91 pairs (App. B.3)
+Across models: Spearman between the language share and direct retention (Table 1).
 
 --vectors-file selects the payload (default emotion_vectors.pkl, the topic-matched vectors
 of scripts/rq1_rerun/02_topic_matched_vectors.py, which the paper reports).
@@ -42,7 +42,7 @@ MODELS = {"Ministral-3-14B-Instruct-2512-BF16": "Ministral 3 14B", "Ministral-3-
           "Qwen2.5-7B-Instruct": "Qwen 2.5 7B", "Qwen2.5-3B-Instruct": "Qwen 2.5 3B", "Qwen3-8B": "Qwen 3 8B",
           "Qwen3-4B": "Qwen 3 4B", "Qwen3-1.7B": "Qwen 3 1.7B", "Qwen3-0.6B": "Qwen 3 0.6B",
           "gemma-4-E4B-it": "Gemma 4 E4B", "gemma-4-E2B-it": "Gemma 4 E2B"}
-# direct transfer retention of Table tab:probe-summary (probing does not use the vectors)
+# direct transfer retention of Table 1 (probing does not use the vectors)
 RETENTION = {"Ministral-3-14B-Instruct-2512-BF16": .59, "Ministral-3-8B-Instruct-2512-BF16": .61,
              "Qwen2.5-7B-Instruct": .55, "Qwen2.5-3B-Instruct": .49, "Qwen3-8B": .57, "Qwen3-4B": .54,
              "Qwen3-1.7B": .50, "Qwen3-0.6B": .30, "gemma-4-E4B-it": .42, "gemma-4-E2B-it": .41}

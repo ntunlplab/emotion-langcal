@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Cross-generator replication of the cross-language geometry for Ministral-3 14B on all
-14 languages (Table tab:stimulus-validation-langs).
+14 languages (App. D.1; Fig. 8 is drawn from its output by plot_cross_generator_langs.py).
 
 Estimators, on all 14 languages:
   per language   cos / null95 / NN / RSA between the Gemma-tree and GPT-tree directions

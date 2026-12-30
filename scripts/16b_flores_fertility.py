@@ -33,6 +33,9 @@ from transformers import AutoTokenizer
 
 FLORES_CODES = {
     "en": "eng_Latn",
+    # Simplified script, as in the paper's Table 22, although the zh stimuli are Traditional
+    # Chinese; zho_Hant raises zh fertility (Qwen 1.00 -> 1.15, Ministral 1.40 -> 1.47) and
+    # moves Qwen-2.5 7B's Mantel p without Yoruba from 0.04 to 0.06.
     "zh": "zho_Hans",
     "ko": "kor_Hang",
     "ja": "jpn_Jpan",
@@ -73,7 +76,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--readers",
         default=None,
-        help="Comma-separated tag=path pairs; defaults to the paper's six readers.",
+        help="Comma-separated tag=path pairs; defaults to the paper's ten readers.",
     )
     p.add_argument("--out_dir", default="analysis/cross_language/_fertility")
     p.add_argument("--token_batch_size", type=int, default=256)

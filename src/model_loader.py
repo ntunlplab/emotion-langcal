@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 from importlib import metadata
@@ -20,18 +21,21 @@ from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 logger = logging.getLogger(__name__)
 
 
-# Approximate VRAM needed per model in bf16, plus a 20% headroom margin for KV cache.
+# Approximate VRAM needed in bf16/fp16 (2 bytes per parameter plus ~20% headroom),
+# keyed by size tag. Gemma-4 "E" models carry large embedding tables on top of their
+# effective parameter count, so they get their own entries.
 _VRAM_ESTIMATE_GB = {
-    "0.5B": 2.0,
     "E2B": 8.0,
-    "3B": 7.5,
     "E4B": 14.0,
-    "4B": 10.0,
-    "7B": 17.0,
-    "8B": 19.0,
-    "12B": 26.0,
-    "70B": 170.0,
 }
+_GB_PER_BILLION_PARAMS = 2.4
+
+# Files a tokenizer needs; used to fetch a Hub tokenizer without any weights.
+_TOKENIZER_FILE_PATTERNS = [
+    "tokenizer*", "special_tokens_map.json", "*.model", "tekken.json",
+    "vocab.json", "merges.txt", "chat_template*", "config.json",
+    "generation_config.json", "processor_config.json", "preprocessor_config.json",
+]
 
 
 def resolve_model_dtype(name: str) -> torch.dtype:
@@ -49,26 +53,28 @@ def resolve_model_dtype(name: str) -> torch.dtype:
 
 
 def _rough_size_tag(model_id: str) -> str:
-    lower = model_id.lower()
-    if "0.5b" in lower:
-        return "0.5B"
-    if "70b" in lower:
-        return "70B"
-    if "12b" in lower:
-        return "12B"
-    if "e4b" in lower:
-        return "E4B"
-    if "e2b" in lower:
-        return "E2B"
-    if "8b" in lower:
-        return "8B"
-    if "7b" in lower:
-        return "7B"
-    if "4b" in lower:
-        return "4B"
-    if "3b" in lower:
-        return "3B"
+    """Parameter-count tag parsed from the checkpoint name, e.g. '1.7B', '14B', 'E4B'.
+
+    Only the basename is parsed, and the number must stand alone between separators,
+    so 'Qwen3-1.7B' is 1.7B (not 7B) and 'Ministral-3-14B-...' is 14B (not 4B).
+    """
+    name = Path(str(model_id)).name.lower()
+    m = re.search(r"(?:^|[^a-z0-9.])e(\d+)b(?![a-z0-9])", name)
+    if m:
+        return f"E{m.group(1)}B"
+    m = re.search(r"(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])", name)
+    if m:
+        return f"{m.group(1)}B"
     return "unknown"
+
+
+def _vram_estimate_gb(tag: str) -> float | None:
+    if tag in _VRAM_ESTIMATE_GB:
+        return _VRAM_ESTIMATE_GB[tag]
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)B", tag)
+    if not m:
+        return None
+    return max(2.0, round(float(m.group(1)) * _GB_PER_BILLION_PARAMS, 1))
 
 
 def _get_nested_attr(obj: Any, path: str) -> Any:
@@ -131,7 +137,6 @@ def find_decoder_layers(model):
         "model.layers",
         "model.language_model.layers",
         "model.language_model.model.layers",
-        "thinker.model.layers",
         "language_model.layers",
         "language_model.model.layers",
         "model.text_model.layers",
@@ -144,10 +149,9 @@ def find_decoder_layers(model):
         if layers is not None and hasattr(layers, "__len__") and len(layers) > 0:
             return layers, path
 
-    # Multimodal wrappers also hold encoder/talker stacks named `layers`
-    # (Qwen2.5-Omni: thinker.audio_tower.layers comes before thinker.model.layers
-    # in named_modules order), so the fallback must never return one of those.
-    non_decoder = ("audio_tower", "visual", "vision", "talker", "token2wav")
+    # Multimodal wrappers (Gemma-4, Mistral-3) also hold encoder stacks named
+    # `layers` (audio_tower, vision_tower), so the fallback must never return one.
+    non_decoder = ("audio_tower", "visual", "vision")
     for name, module in model.named_modules():
         if any(part in name for part in non_decoder):
             continue
@@ -173,13 +177,35 @@ class ModelLoader:
         self.dtype = dtype
         self.trust_remote_code = bool(trust_remote_code)
         self._tokenizer_tempdir: str | None = None
+        self._config_cache: dict[str, Any] | None = None
+
+    def _is_local_dir(self) -> bool:
+        return Path(self.model_id).is_dir()
+
+    def _hub_file(self, filename: str) -> Path | None:
+        """Path of one small file of a Hub checkpoint (downloaded or cached), or None."""
+        try:
+            from huggingface_hub import hf_hub_download
+            return Path(hf_hub_download(self.model_id, filename))
+        except Exception as exc:  # noqa: BLE001 - missing file, offline, gated repo
+            logger.debug("Could not fetch %s for %s: %s", filename, self.model_id, exc)
+            return None
 
     def _config_dict(self) -> dict[str, Any]:
-        cfg_path = Path(self.model_id) / "config.json"
-        if not cfg_path.exists():
-            return {}
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        """config.json of the checkpoint, for a local directory or a Hub ID."""
+        if self._config_cache is not None:
+            return self._config_cache
+        if self._is_local_dir():
+            cfg_path = Path(self.model_id) / "config.json"
+            cfg_path = cfg_path if cfg_path.exists() else None
+        else:
+            cfg_path = self._hub_file("config.json")
+        if cfg_path is None:
+            self._config_cache = {}
+        else:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                self._config_cache = json.load(f)
+        return self._config_cache
 
     def _config_model_type(self) -> str | None:
         return self._config_dict().get("model_type")
@@ -226,11 +252,22 @@ class ModelLoader:
         return f"extra_token_{index}"
 
     def _tokenizer_model_id(self) -> str:
-        """Return a tokenizer path, patching legacy Gemma 4 tokenizer config if needed."""
-        model_path = Path(self.model_id)
-        tok_cfg_path = model_path / "tokenizer_config.json"
-        if not tok_cfg_path.exists():
-            return self.model_id
+        """Return a tokenizer path, patching legacy Gemma 4 tokenizer config if needed.
+
+        Gemma-4 checkpoints list `extra_special_tokens` as a list, which some
+        Transformers builds reject. The list is rewritten as a dict in a temporary
+        directory that links the other checkpoint files. For a Hub ID the tokenizer
+        files (no weights) are fetched into the Hub cache first.
+        """
+        if self._is_local_dir():
+            model_path = Path(self.model_id)
+            tok_cfg_path = model_path / "tokenizer_config.json"
+            if not tok_cfg_path.exists():
+                return self.model_id
+        else:
+            tok_cfg_path = self._hub_file("tokenizer_config.json")
+            if tok_cfg_path is None:
+                return self.model_id
 
         with open(tok_cfg_path, "r", encoding="utf-8") as f:
             tok_cfg = json.load(f)
@@ -239,13 +276,17 @@ class ModelLoader:
         if not isinstance(extra, list):
             return self.model_id
 
+        if not self._is_local_dir():
+            from huggingface_hub import snapshot_download
+            model_path = Path(snapshot_download(self.model_id, allow_patterns=_TOKENIZER_FILE_PATTERNS))
+
         patched_extra = {
             self._special_token_key(str(token), idx): token
             for idx, token in enumerate(extra)
         }
         tok_cfg["extra_special_tokens"] = patched_extra
 
-        tmpdir = Path(tempfile.mkdtemp(prefix=f"{model_path.name}_tokenizer_", dir="/tmp"))
+        tmpdir = Path(tempfile.mkdtemp(prefix=f"{Path(self.model_id).name}_tokenizer_"))
         for child in model_path.iterdir():
             target = tmpdir / child.name
             if child.name == "tokenizer_config.json":
@@ -274,22 +315,11 @@ class ModelLoader:
         architectures = self._config_architectures()
         conditional_generation_architectures = {
             "Gemma4ForConditionalGeneration",
-            "Gemma4UnifiedForConditionalGeneration",  # gemma-4-12B-it (gemma4_unified)
+            "Gemma4UnifiedForConditionalGeneration",
             "Mistral3ForConditionalGeneration",
-            "Qwen2AudioForConditionalGeneration",  # decoder at language_model.model.layers
-        }
-        # Checkpoints whose declared class is not the one we want to load.
-        # Qwen2.5-Omni: load only the thinker (text LM + audio/vision encoders);
-        # the talker and token2wav are speech-output modules the experiments
-        # never touch, and AutoModelForCausalLM does not map qwen2_5_omni.
-        load_instead = {
-            "Qwen2_5OmniModel": "Qwen2_5OmniThinkerForConditionalGeneration",
-            "Qwen2_5OmniForConditionalGeneration": "Qwen2_5OmniThinkerForConditionalGeneration",
         }
         for architecture in architectures:
-            if architecture in load_instead:
-                architecture = load_instead[architecture]
-            elif architecture not in conditional_generation_architectures:
+            if architecture not in conditional_generation_architectures:
                 continue
             try:
                 model_cls = getattr(transformers, architecture)
@@ -305,10 +335,9 @@ class ModelLoader:
         return AutoModelForCausalLM
 
     def _check_vram(self) -> None:
-        tag = _rough_size_tag(self.model_id)
-        if tag == "unknown":
+        required_gb = _vram_estimate_gb(_rough_size_tag(self.model_id))
+        if required_gb is None:
             return
-        required_gb = _VRAM_ESTIMATE_GB[tag]
         if not torch.cuda.is_available():
             raise RuntimeError(
                 f"CUDA is not available, but {self.model_id} needs ~{required_gb:.0f} GB of GPU memory."
@@ -343,8 +372,8 @@ class ModelLoader:
             except ImportError as exc:
                 raise RuntimeError(
                     f"{self.model_id} requires MistralCommonBackend, which is missing in "
-                    f"Transformers {self._transformers_version()}. Run inside the "
-                    "ministral3 conda env (transformers >= 5.6)."
+                    f"Transformers {self._transformers_version()}. Use Transformers >= 5.6 "
+                    "with mistral-common installed (see requirements.txt)."
                 ) from exc
             logger.info("Using MistralCommonBackend tokenizer for %s", self.model_id)
             return self._load_tokenizer_with_retry(
@@ -362,7 +391,7 @@ class ModelLoader:
     def _load_tokenizer_with_retry(load_fn, attempts: int = 5, backoff_seconds: float = 3.0):
         """Retry tokenizer load on transient NFS read failures.
 
-        Large tokenizer.json files (~27MB for gemma-4-12B) intermittently come back
+        Large tokenizer.json files (tens of MB for Gemma-4) intermittently come back
         truncated when read over NFS under load, surfacing as a JSONDecodeError mid-file.
         The read is non-deterministic, so a short backoff + retry clears it. Mirrors the
         write-side resilience of safe_save_array_to_nfs.
@@ -388,12 +417,6 @@ class ModelLoader:
         ) from last_exc
 
     def load(self) -> Tuple[Any, AutoTokenizer]:
-        # Audio LMs with a non-standard forward (Kimi-Audio, VITA-Audio) get a thin
-        # text-side adapter; see src/audio_lm_wrappers.py.
-        from .audio_lm_wrappers import load_text_wrapper
-        wrapped = load_text_wrapper(self.model_id, self.dtype)
-        if wrapped is not None:
-            return wrapped
         self._check_vram()
         self._check_transformers_support()
         logger.info("Loading tokenizer for %s", self.model_id)

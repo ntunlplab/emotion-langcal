@@ -66,8 +66,8 @@ def main():
         raise SystemExit(f"activations have {acts.shape[1]} layers but vectors have {len(layers)} "
                          "— need an ALL-layer extraction.")
     lab = np.asarray(labels)
-    # CLONE ADDITION: the reproduce/ (gemma-stimuli) tree has no `neutral` label
-    # among the activation rows — its neutral baseline is the separate neutral.npy
+    # The main activations (scripts/02_extract_activations.py) have no `neutral` label
+    # among the rows; their neutral baseline is the separate neutral.npy
     # built from data/neutral_prompts*.txt. Fall back to that file so rho_neutral
     # and the centroids_by_layer `neutral` class still exist. rho itself only ever
     # uses c_e, so this fallback does not touch the setpoint levels.

@@ -1,4 +1,4 @@
-"""Paper Table 1 (`tab:probe-summary`): cross-lingual probing, direct vs LangCal.
+"""Table 1: cross-lingual probing, direct vs LangCal.
 
 Per (center, train, test) pair take the median macro-F1 over relative depth 0.2-0.8
 (standardize, valid split), then the median over the 14 within-language (diagonal) and

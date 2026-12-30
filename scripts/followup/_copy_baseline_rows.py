@@ -14,7 +14,7 @@ the seed pool file line-for-line, and the destination must not already contain
 baseline rows for those indices.  Scoring fields are stripped so the copy looks
 exactly like a freshly emitted generation row.
 
-Env: emotion_llama (stdlib only, CPU, no model).
+CPU only, no model.
 
     python scripts/followup/_copy_baseline_rows.py --language zh \
         --src_run_tag ec_procspan_loo_sp_both_L24_26_sem200_zh \
@@ -43,7 +43,8 @@ def gen_path(model_tag: str, run_tag: str) -> Path:
 def read_rows(path: Path) -> list[dict]:
     if not path.exists():
         return []
-    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    # split("\n"), not splitlines(): generations can contain U+2028/U+2029/U+0085.
+    return [json.loads(l) for l in path.read_text(encoding="utf-8").split("\n") if l.strip()]
 
 
 def seed_ids(seed_dir: Path, language: str, n_prompts: int) -> list:
@@ -51,7 +52,7 @@ def seed_ids(seed_dir: Path, language: str, n_prompts: int) -> list:
     if not path.exists():
         raise SystemExit(f"missing seed pool file: {path}")
     ids = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if line.strip():
             ids.append(json.loads(line).get("id"))
     if len(ids) < n_prompts:

@@ -1,7 +1,7 @@
 # CODE REVIEW: PENDING
-"""Shared helpers for the cross-language analysis scripts (04_method_comparison,
-05_validation). Loading, projection scoring, and the common matplotlib figures
-live here so the scripts stay thin orchestration wrappers.
+"""Shared helpers for the follow-up analysis scripts (scripts/followup/05_validation.py,
+07_steering_causal.py and the steering reports). Loading, projection scoring, and the
+common matplotlib figures live here so the scripts stay thin orchestration wrappers.
 
 Outputs of those scripts go to a top-level ``analysis/<model_tag>/`` tree (kept
 separate from ``outputs/``), with a single assembled ``report.md``.
@@ -30,10 +30,9 @@ def analysis_dir(model_tag: str) -> Path:
 
 def inject_layers_below(target_layer: int, n: int = 3) -> list[int]:
     """Steering injection layers = the `n` decoder layers immediately BELOW the
-    readout/target layer. Shared by 06_steering_hook (which must inject strictly
-    below the layer it reads, so the read reflects real forward propagation) and
-    07_steering_generation, so the two experiments use the SAME intervention and
-    are directly comparable. For target_layer=28, n=3 -> [25, 26, 27]."""
+    readout/target layer, so that the read at the target layer reflects real forward
+    propagation of the intervention (scripts/followup/07_steering_causal.py).
+    For target_layer=28, n=3 -> [25, 26, 27]."""
     return [l for l in range(target_layer - n, target_layer) if l >= 0]
 
 
@@ -269,11 +268,11 @@ def assemble_report(model_tag: str, model_id: str, languages: list[str]) -> Path
     ad = analysis_dir(model_tag)
     sec_dir = ad / "sections"
     header = [
-        f"# 情緒向量分析 — `{model_tag}`\n",
-        f"- 模型：`{model_id}`",
-        f"- 語言：{', '.join(languages)}",
-        f"- 目標層：2/3 深度（固定）；向量：僅以 train 估計（乾淨協定）",
-        f"- 產生日期：{date.today().isoformat()}\n",
+        f"# Emotion-vector analysis: `{model_tag}`\n",
+        f"- Model: `{model_id}`",
+        f"- Languages: {', '.join(languages)}",
+        "- Target layer: fixed at 2/3 depth unless set explicitly; vectors estimated on the train split only",
+        f"- Generated: {date.today().isoformat()}\n",
     ]
     body = []
     if sec_dir.exists():

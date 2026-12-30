@@ -87,8 +87,8 @@ def parse_args() -> argparse.Namespace:
         "--vector_method", default="topic_paired",
         choices=("topic_paired", "emotion_centered"),
         help=("Which 03 vector definition supplies the target layer and the projection "
-              "read-out. CLONE ADDITION (upstream hardcodes topic_paired): the gemma-stimuli "
-              "tree has no per-topic neutral stories, so only emotion_centered exists there."),
+              "read-out. run_steer_prep.sh passes emotion_centered: the main activations carry "
+              "no neutral-story rows, so topic_paired vectors exist only for the .tp pass."),
     )
     return p.parse_args()
 
@@ -106,9 +106,9 @@ def resolve_languages(arg: str) -> list[str]:
 def neutral_centroid_from_npy(model_id, language, target_layer):
     """Fallback neutral centroid for activation trees that carry no `neutral` label.
 
-    CLONE ADDITION. The follow-up pipeline generates neutral *stories* as a 21st
-    label, so `neutral` is an ordinary row in activations.<split>.npy. The
-    reproduce/ (gemma-stimuli) tree instead keeps a separate `neutral.npy` built
+    Activations extracted from stories that include neutral narratives carry
+    `neutral` as an ordinary label. The main activations of scripts/02_extract_activations.py
+    do not; they keep a separate `neutral.npy` built
     from the fixed data/neutral_prompts*.txt sentences. Steering needs *some*
     neutral centroid (it is the origin, and S_e = ||c_e - c_neutral||), so mean-pool
     that file at the target layer. Returns None when the file is absent.
@@ -247,13 +247,14 @@ def main() -> None:
         for lg in langs_done:
             o = probe_overall[lg]; w.writerow([lg, f"{o['accuracy']:.4f}", f"{o['macro_f1']:.4f}"])
 
-    # ---- report section（繁體中文）----
-    L = [f"## 2. 情緒結構是否真實且可泛化？（{args.vector_method}）\n"]
-    L.append("在固定目標層上，用兩個**獨立**讀法檢驗 held-out valid 故事。兩者**不是在比準確率**："
-             "投影向量是 *steering* 工具；probe 是 *讀出* 判官，也是「該層線性編碼情緒」的獨立佐證。"
-             "兩者都遠高於 chance ⇒ 結構真實且可泛化。\n")
-    L.append("### 2a. 投影（steering 向量本身）\n")
-    L.append("| 語言 | top-1 | top-3 | MRR |")
+    # ---- report section ----
+    L = [f"## 2. Is the emotion structure real and does it generalize? ({args.vector_method})\n"]
+    L.append("Two independent read-outs of the held-out valid stories at the fixed target layer. They are not "
+             "competing accuracies: the projection vectors are the steering tool, the probe is the read-out "
+             "judge and independent evidence that the layer encodes emotion linearly. Both far above chance "
+             "means the structure is real and generalizes.\n")
+    L.append("### 2a. Projection (the steering vectors themselves)\n")
+    L.append("| language | top-1 | top-3 | MRR |")
     L.append("|---|---|---|---|")
     for lg in langs_done:
         o = proj_overall[lg]; L.append(f"| {lg} | {o['top1']:.3f} | {o['top3']:.3f} | {o['mrr']:.3f} |")
@@ -262,10 +263,10 @@ def main() -> None:
     L.append("![projection overall](projection/overall.png)\n")
     L.append("![projection per-emotion](projection/per_emotion_top1_heatmap.png)\n")
     L.append("![projection confusion](projection/confusion_grid.png)\n")
-    L.append("### 2b. 線性 probe（獨立的監督式佐證）\n")
-    L.append("以 macro-F1 呈現（valid 各情緒約 100 篇、類別平衡，accuracy 幾乎相同，兩者皆存於 "
-             "`probe/overall.csv`）。\n")
-    L.append("| 語言 | macro-F1 |")
+    L.append("### 2b. Linear probe (independent supervised evidence)\n")
+    L.append("Reported as macro-F1 (the valid set is class-balanced, so accuracy is almost identical; both "
+             "are in `probe/overall.csv`).\n")
+    L.append("| language | macro-F1 |")
     L.append("|---|---|")
     for lg in langs_done:
         L.append(f"| {lg} | {probe_overall[lg]['macro_f1']:.3f} |")
@@ -274,23 +275,19 @@ def main() -> None:
     L.append("![probe overall](probe/overall.png)\n")
     L.append("![probe per-emotion](probe/per_emotion_f1_heatmap.png)\n")
     L.append("![probe confusion](probe/confusion_grid.png)\n")
-    L.append("> probe 高於投影，是因為它是 discriminative（會考慮 activation 的 covariance），"
-             "而投影向量是固定的「差均值」方向。此差距**不代表**該用 probe 取代向量：向量是 §3 "
-             "steering 時實際加入的**因果方向**，probe 只是**讀出**結果的判官。\n")
-    # ---- 重點觀察（圖）----
+    L.append("> The probe scores above the projection because it is discriminative (it uses the activation "
+             "covariance), while the projection vector is a fixed difference of means. This does not mean "
+             "the probe should replace the vector: the vector is the causal direction added during steering, "
+             "the probe only reads out the result.\n")
     best_proj = max(langs_done, key=lambda l: proj_overall[l]["top1"])
     best_probe = max(langs_done, key=lambda l: probe_overall[l]["macro_f1"])
-    L.append("### 重點觀察（圖）\n")
-    L.append(f"- **投影 overall**：跨語言 top-1 {min(proj_overall[l]['top1'] for l in langs_done):.2f}–"
-             f"{max(proj_overall[l]['top1'] for l in langs_done):.2f}、top-3 達 0.76–0.84；"
-             f"最佳為 **{best_proj}**。全部遠超 chance。")
-    L.append("- **per-emotion 熱圖（依跨語言平均排序）**：易分的在上方"
-             "（calm／reflective／hopeful／guilty／enthusiastic），難分的在下方"
-             "（anxious／nervous／afraid 這群高喚醒負向情緒）。")
-    L.append("- **confusion grid**：對角線清楚，殘餘混淆都**貼著對角線**（語義鄰居，如 anxious↔afraid、"
-             "gloomy↔brooding），**沒有跨 valence 的異常亮點** → 幾何健康。")
-    L.append(f"- **probe**：全面高於投影 0.2–0.3，最佳為 **{best_probe}**；**語言排名與投影一致**、"
-             "難分情緒群也一致 → 兩個獨立讀法收斂，結論可信。\n")
+    L.append("### Summary\n")
+    L.append(f"- **Projection**: top-1 {min(proj_overall[l]['top1'] for l in langs_done):.2f} to "
+             f"{max(proj_overall[l]['top1'] for l in langs_done):.2f}, top-3 "
+             f"{min(proj_overall[l]['top3'] for l in langs_done):.2f} to "
+             f"{max(proj_overall[l]['top3'] for l in langs_done):.2f} across languages; best: **{best_proj}**.")
+    L.append(f"- **Probe**: macro-F1 {min(probe_overall[l]['macro_f1'] for l in langs_done):.2f} to "
+             f"{max(probe_overall[l]['macro_f1'] for l in langs_done):.2f}; best: **{best_probe}**.\n")
     write_section(tag, "20_validation", L)
 
     report = assemble_report(tag, model_id, langs_done)

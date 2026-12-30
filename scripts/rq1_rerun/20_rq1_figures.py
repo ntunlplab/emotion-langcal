@@ -3,14 +3,16 @@
 current emotion_vectors.pkl (topic-matched neutral narratives, no denoising), in the style
 of the published versions.
 
-  within-pca-en               English within-language PCA of Ministral-3 14B (Section 3)
+  within-pca-en               English within-language PCA of Ministral-3 14B (Fig. 2a)
   rq1-valence-control-raincloud  full and same-valence cross-language RSA over the 91 pairs
-                                 of Ministral-3 14B, with the label-permutation null (Section 3)
+                                 of Ministral-3 14B, with the label-permutation null (Fig. 2c)
   rq1-layerwise-rsa           (a) median RSA over the 78 pairs without Yoruba at every layer,
-                              (b) median |r(PC1, valence)| at every layer (Appendix E)
-  rq1-rsa-matrix-grid         RSA matrices of all ten models in the Ministral-3 14B order (App. E)
-  pca-3-ling                  English, Arabic, Chinese within-language PCA overlay (App. E)
-  pca-family-overlay-en       two checkpoints per family, English (Appendix E)
+                              (b) median |r(PC1, valence)| at every layer (not in the paper;
+                              Table 21 replaces it, scripts/rq1_rerun/21_layerwise_rsa_table.py)
+  rq1-rsa-matrix-grid         RSA matrices of all ten models in the Ministral-3 14B order (Fig. 11, App. F.4)
+  pca-3-ling                  English, Arabic, Chinese within-language PCA overlay (Fig. 9, App. F.2)
+  pca-family-overlay-en       two checkpoints per family, English (earlier layout, not in the paper)
+  pca-family-overlay-en-v3    Procrustes-aligned family overlay, English (Fig. 10, App. F.2; --only family3)
 
 Each figure is also written as .png. Use --only to draw a subset.
 

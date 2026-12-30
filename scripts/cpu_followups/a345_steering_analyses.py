@@ -5,7 +5,7 @@ A3  Closed-loop (setpoint controller; internal name AdaCal) consistency.
     a. Gain 1 against gain 2 against LangCal, per model (the gain-1 generations were
        judged too but never reported).
     b. Does Setpoint's loss (or gain) against LangCal track the target language's
-       geometry, as Section 'The controller inherits the target language' claims?
+       geometry, as Section 6.3 claims?
        Per (model, language): delta = Setpoint cross hit - LangCal cross hit, against
        that language's mean cross-language RSA (20 emotion directions at the target
        layer, Spearman over the 190 pairwise cosine distances, averaged over the other
@@ -90,8 +90,8 @@ def main():
     md = ["# A3-A5 steering analyses (existing gpt-oss-120b verdicts)", ""]
 
     # ------------------------------------------------------------------ A3
-    md += ["## A3a. Setpoint gain 1 vs gain 2 vs LangCal (cross condition, gated languages)", "",
-           "| model | langs | LangCal hit | Setp g1 hit | Setp g2 hit | LangCal lang_ok | g1 lang_ok | g2 lang_ok | LangCal flu | g1 flu | g2 flu |",
+    md += ["## A3a. Closed loop (setpoint) gain 1 vs gain 2 vs LangCal (cross condition, gated languages)", "",
+           "| model | langs | LangCal hit | CL g1 hit | CL g2 hit | LangCal lang_ok | g1 lang_ok | g2 lang_ok | LangCal flu | g1 flu | g2 flu |",
            "|---|---|---|---|---|---|---|---|---|---|---|"]
     a3b_rows, a3c = [], []
     for tag in MODELS:
@@ -124,7 +124,7 @@ def main():
                 r["mean_rsa"] = rsa.get(r["lang"], np.nan)
     df = pd.DataFrame(a3b_rows)
     df.to_csv(os.path.join(OUT, "a3b_setpoint_vs_geometry.csv"), index=False)
-    md += ["", "## A3b. Does Setpoint minus LangCal track the target language's geometry?", "",
+    md += ["", "## A3b. Does closed loop minus LangCal track the target language's geometry?", "",
            "Spearman across a model's gated languages (n = languages).", "",
            "| model | n | rho(delta, mean RSA) | p | rho(delta, baseline lang validity) | p | rho(g1 delta, RSA) |",
            "|---|---|---|---|---|---|---|"]
@@ -139,7 +139,7 @@ def main():
     rp = spearmanr(d.rk_delta, d.rk_rsa)
     md += ["", f"Pooled (ranks within model, n = {len(d)}): rho = {rp[0]:+.2f}, p = {rp[1]:.3f}", ""]
     md += ["## A3c. Same/cross asymmetry of LangCal and the closed loop", "",
-           "| model | LangCal cross - same | 95% CI | Setpoint same - cross | 95% CI |", "|---|---|---|---|---|"]
+           "| model | LangCal cross - same | 95% CI | Closed loop same - cross | 95% CI |", "|---|---|---|---|---|"]
     for tag, a, b in a3c:
         md.append(f"| {T.PRETTY[tag]} | {a[0]:+.3f} | [{a[1]:+.3f}, {a[2]:+.3f}] | {b[0]:+.3f} | [{b[1]:+.3f}, {b[2]:+.3f}] |")
 
@@ -173,13 +173,13 @@ def main():
             rows4.append({"arm": arm, "lang": L, "lift_gptoss": lift(gpt), "lift_nemotron": lift(nem), "n": len(pairs)})
     d4 = pd.DataFrame(rows4)
     d4.to_csv(os.path.join(OUT, "a4_second_judge.csv"), index=False)
-    md.append(f"Fully re-judged runs: {len(d4)} ({', '.join(f'{a}: {n}' for a, n in d4.arm.value_counts().items())}).")
+    md.append(f"Fully re-judged runs: {len(d4)} ({', '.join(f'{T.DISPLAY[a]}: {n}' for a, n in d4.arm.value_counts().items())}).")
     md.append(f"Row agreement: emotion {np.mean(agree['emotion']):.3f}, hit {np.mean(agree['hit']):.3f}, "
               f"language {np.mean(agree['lang']):.3f} (n = {len(agree['emotion'])}).")
     md += ["", "| arm | langs | mean lift (gpt-oss-120b) | mean lift (nemotron) | Spearman across languages |", "|---|---|---|---|---|"]
     for arm, g in d4.groupby("arm"):
         g = g[g.lang.isin(T.build(tag, set(), 0.5)["langs"])]
-        md.append(f"| {arm} | {len(g)} | {g.lift_gptoss.mean():.3f} | {g.lift_nemotron.mean():.3f} | "
+        md.append(f"| {T.DISPLAY[arm]} | {len(g)} | {g.lift_gptoss.mean():.3f} | {g.lift_nemotron.mean():.3f} | "
                   f"{spearmanr(g.lift_gptoss, g.lift_nemotron)[0]:+.2f} |")
 
     # ------------------------------------------------------------------ A5
@@ -204,7 +204,7 @@ def main():
                 h, b = np.mean(hits), np.mean(bases)
                 rows5.append({"model": tag, "arm": arm, "emotion": e, "hit": h, "base": b, "lift": h - b})
                 cells.append(f"{h:.2f} / {h - b:+.2f}")
-            md.append(f"| {arm} | " + " | ".join(cells) + " |")
+            md.append(f"| {T.DISPLAY[arm]} | " + " | ".join(cells) + " |")
         md.append("")
         md.append("LangCal misses, most common judge labels: " + "; ".join(
             f"{e}: " + ", ".join(f"{k} {v / max(sum(miss[e].values()), 1):.0%}" for k, v in miss[e].most_common(3))

@@ -10,6 +10,16 @@
 #               gemma e4b 28         (Gemma-4 E4B, inject 25-27)
 # Injection is at the three layers below the target layer.
 #
+# The fixed-addition arms inject the single-layer direction stored in the train-only vector
+# files, which scripts/followup/03_compute_vectors.py builds at round(n_layers * 2/3), and
+# the probe instruments of run_steer_prep.sh use that layer too. For three models that is
+# the target layer above; for Qwen-2.5 7B it is layer 19 (round(28 * 2/3)), while the
+# runs read out at --target_layer 18 and inject at 15-17. The paper's Qwen-2.5 7B runs
+# were made this way. The closed loop uses each injection layer's own direction instead.
+#
+# English to English (Appendix I.4): TARGETS=en. Its runs are tagged ..._en2en, as in the
+# dataset and as scripts/followup/run_specificity.sh expects.
+#
 # Arms (run tags; paper names):
 #   tp_raw_nr        Raw       topic-paired direction, fixed addition alpha = 0.1 * ||h||
 #   tp_proc20_nr     Rotated   the same, Procrustes-mapped into the target inventory
@@ -47,6 +57,9 @@ arm_tag () {
   esac
 }
 
+# run-tag suffix of a target: the language code, en2en for English to English
+lang_tag () { [ "$1" = en ] && echo en2en || echo "$1"; }
+
 for ARM in $ARMS; do
   for L in $TARGETS; do
     echo "== [$(date '+%F %T')] $FAMILY/$SCALE $ARM en->$L (L$TL, inject $INJ, $DTYPE)"
@@ -56,7 +69,7 @@ for ARM in $ARMS; do
       --target_layer "$TL" --inject_layers "$INJ" \
       --n_prompts 100 --max_new_tokens 256 \
       --clean_seed_dir data/steering_seeds_semantic200 \
-      --readout generation --run_tag "$(arm_tag "$ARM")_$L" --score_batch_size 2 \
+      --readout generation --run_tag "$(arm_tag "$ARM")_$(lang_tag "$L")" --score_batch_size 2 \
       $(arm_args "$ARM") || echo "!! FAILED $ARM $L"
   done
 done

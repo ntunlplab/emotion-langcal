@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paper Table 19 (`tab:collinearity`) and the numbers quoted with it (Appendix G.3).
+"""Paper Table 24 (`tab:collinearity`) and the numbers quoted with it (Appendix H.3).
 
 For each language, the 20 train-only steering directions at the target layer are
 L2-normalized and averaged; the norm of that average is 1 if the inventory points one way
